@@ -1,13 +1,23 @@
 # Kimo Pic
 
-基于 Spring Boot 3 的图片应用后端服务。
+基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、图片上传（文件 / URL）、图片编辑与审核、多条件分页查询，图片文件存储于腾讯云 COS 对象存储。
+
+## 功能特性
+
+- **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
+- **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新）、编辑、删除、分页查询（实体与 VO 两套接口）、标签与分类
+- **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
+- **对象存储**：基于腾讯云 COS，按用户 id 划分目录；采用模板方法模式统一处理文件上传与 URL 抓取
+- **权限控制**：基于 `@AuthCheck` 注解 + AOP 拦截器，区分普通用户与管理员
+- **接口文档**：Knife4j + springdoc-openapi 自动生成在线接口文档
 
 ## 技术栈
 
 - **JDK**: 21
 - **框架**: Spring Boot 3.5.3
-- **ORM**: MyBatis-Plus 3.5.17
+- **ORM**: MyBatis-Plus 3.5.17（含 mybatis-plus-jsqlparser 分页插件）
 - **数据库**: MySQL 8.0
+- **对象存储**: 腾讯云 COS SDK 5.6.227
 - **接口文档**: Knife4j 4.6.0 + springdoc-openapi 2.8.9
 - **工具库**: Hutool 5.8.46
 - **其他**: Lombok、Spring AOP
@@ -19,47 +29,77 @@
 - JDK 21+
 - Maven 3.9+（或使用项目自带的 `mvnw`）
 - MySQL 8.0
+- 腾讯云 COS 存储桶（用于图片存储）
 
 ### 启动步骤
 
-1. 创建数据库并导入初始化脚本（如有）。
+1. 创建数据库（如 `xm-kimopic`），并导入初始化脚本：
+
+   ```bash
+   mysql -uroot -p < sql/create_table.sql
+   ```
+
+   脚本会创建 `user`（用户）与 `picture`（图片，含审核字段）两张表及对应索引。
 
 2. 修改 `src/main/resources/application.yaml` 中的数据库连接配置：
 
    ```yaml
    spring:
      datasource:
-       url: jdbc:mysql://localhost:3306/xm-kimoaiagent?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&allowMultiQueries=true&useSSL=false
+       url: jdbc:mysql://localhost:3306/xm-kimopic?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&allowMultiQueries=true&useSSL=false
        username: root
        password: your_password
    ```
 
-3. 启动应用：
+3. 修改腾讯云 COS 配置（密钥请替换为自己的，建议通过环境变量注入，避免明文提交）：
+
+   ```yaml
+   cos:
+     client:
+       host: https://<bucket>.cos.<region>.myqcloud.com
+       secret-id: your_secret_id
+       secret-key: your_secret_key
+       region: ap-nanjing
+       bucket: your_bucket_name
+   ```
+
+4. 启动应用：
 
    ```bash
    mvn spring-boot:run
    ```
 
-4. 访问服务：
+5. 访问服务：
 
    - 健康检查：`GET http://localhost:8123/api/health`
-   - 接口文档：`http://localhost:8123/api/doc.html`（Knife4j）
+   - 接口文档：`http://localhost:8123/api/doc.html`（Knife4j，中文）
 
 ## 项目结构
 
 ```
 kimo-pic
+├── sql/create_table.sql                # 建表脚本（user、picture）
 ├── src/main/java/com/xiaokai/kimopic
-│   ├── common       # 通用返回封装（BaseResponse、ResultUtils 等）
-│   ├── config       # 配置类（CORS 等）
-│   ├── controller   # 控制器（HealthController 等）
-│   ├── exception    # 异常体系（BusinessException、全局异常处理器等）
-│   ├── mapper       # MyBatis-Plus Mapper 接口
+│   ├── annotation                      # 鉴权注解（AuthCheck）
+│   ├── aop                             # 鉴权拦截器（AuthInterceptor）
+│   ├── common                          # 通用返回封装（BaseResponse、ResultUtils、分页请求等）
+│   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件）
+│   ├── constant                        # 常量（用户角色等）
+│   ├── controller                      # 控制器（User / Picture / File / Health）
+│   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
+│   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现）
+│   ├── mapper                          # MyBatis-Plus Mapper 接口
+│   ├── model                           # 实体、DTO、枚举、VO
+│   │   ├── dto                         # 请求参数（user / picture / file）
+│   │   ├── entity                      # 数据库实体（User、Picture）
+│   │   ├── enums                       # 枚举（审核状态、用户角色）
+│   │   └── vo                          # 视图对象（含用户信息）
+│   ├── service                         # 业务逻辑层（含实现）
 │   └── KimoPicApplication.java
-├── src/main/resources
-│   ├── application.yaml    # 应用配置
-│   └── logback-spring.xml  # 日志配置
-└── pom.xml
+└── src/main/resources
+    ├── mapper                          # MyBatis XML 映射文件
+    ├── application.yaml                # 应用配置
+    └── logback-spring.xml              # 日志配置
 ```
 
 ## 配置说明
@@ -68,6 +108,11 @@ kimo-pic
 | --- | --- |
 | `server.port` | 服务端口，默认 `8123` |
 | `server.servlet.context-path` | 接口统一前缀，默认 `/api` |
+| `spring.servlet.multipart.max-file-size` | 上传文件大小上限，默认 `10MB` |
+| `cos.client.host` | COS 访问域名 |
+| `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
+| `cos.client.region` | COS 地域 |
+| `cos.client.bucket` | COS 存储桶 |
 | `mybatis-plus.configuration.map-underscore-to-camel-case` | 下划线转驼峰，当前为 `false` |
 | `mybatis-plus.global-config.db-config.logic-delete-field` | 逻辑删除字段，当前为 `isDelete` |
 
