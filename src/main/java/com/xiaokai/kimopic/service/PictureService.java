@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.xiaokai.kimopic.model.dto.picture.PictureQueryRequest;
 import com.xiaokai.kimopic.model.dto.picture.PictureReviewRequest;
+import com.xiaokai.kimopic.model.dto.picture.PictureUploadByBatchRequest;
 import com.xiaokai.kimopic.model.dto.picture.PictureUploadRequest;
 import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
@@ -90,4 +91,17 @@ public interface PictureService extends IService<Picture> {
      * @param loginUser
      */
     void fillReviewParams(Picture picture, User loginUser);
+
+    /**
+     * 批量抓取和创建图片
+     *
+     * @param pictureUploadByBatchRequest
+     * @param loginUser
+     * @return 成功创建的图片数
+     */
+    int uploadPictureByBatch(
+            PictureUploadByBatchRequest pictureUploadByBatchRequest,
+            User loginUser
+    );
+
 }

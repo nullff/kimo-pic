@@ -4,6 +4,8 @@ package com.xiaokai.kimopic.service.impl;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
@@ -17,6 +19,7 @@ import com.xiaokai.kimopic.manager.upload.UrlPictureUpload;
 import com.xiaokai.kimopic.model.dto.file.UploadPictureResult;
 import com.xiaokai.kimopic.model.dto.picture.PictureQueryRequest;
 import com.xiaokai.kimopic.model.dto.picture.PictureReviewRequest;
+import com.xiaokai.kimopic.model.dto.picture.PictureUploadByBatchRequest;
 import com.xiaokai.kimopic.model.dto.picture.PictureUploadRequest;
 import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
@@ -28,10 +31,16 @@ import com.xiaokai.kimopic.mapper.PictureMapper;
 import com.xiaokai.kimopic.service.UserService;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.select.Elements;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +53,7 @@ import java.util.stream.Collectors;
 * @createDate 2026-08-11 16:15:18
 */
 @Service
+@Slf4j
 public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
     implements PictureService{
 
@@ -104,7 +114,7 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         }
         UploadPictureResult uploadPictureResult = pictureUploadTemplate.uploadPicture(inputSource, uploadPathPrefix);
         // 构造要入库的图片信息
-        Picture picture = createPicture(loginUser, uploadPictureResult, pictureId);
+        Picture picture = createPicture(loginUser,pictureUploadRequest, uploadPictureResult, pictureId);
         boolean result = this.saveOrUpdate(picture);
         ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "图片上传失败");
         PictureVO pictureVO = PictureVO.objToVo(picture);
@@ -148,7 +158,7 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         String uploadPathPrefix = String.format("public/%s", loginUser.getId());
         UploadPictureResult uploadPictureResult = fileManager.uploadPicture(multipartFile, uploadPathPrefix);
         // 构造要入库的图片信息
-        Picture picture = createPicture(loginUser, uploadPictureResult, pictureId);
+        Picture picture = createPicture(loginUser,pictureUploadRequest, uploadPictureResult, pictureId);
         boolean result = this.saveOrUpdate(picture);
         ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "图片上传失败");
         PictureVO pictureVO = PictureVO.objToVo(picture);
@@ -166,10 +176,13 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
      * @param pictureId            图片 id，不为空时表示更新（补充 id 和编辑时间），为空时表示新增
      * @return 待入库的图片实体
      */
-    private  Picture createPicture(User loginUser, UploadPictureResult uploadPictureResult, Long pictureId) {
+    private  Picture createPicture(User loginUser,PictureUploadRequest pictureUploadRequest, UploadPictureResult uploadPictureResult, Long pictureId) {
         Picture picture = new Picture();
         picture.setUrl(uploadPictureResult.getUrl());
         picture.setName(uploadPictureResult.getPicName());
+        if (pictureUploadRequest != null && StrUtil.isNotBlank(pictureUploadRequest.getPicName())){
+            picture.setName(pictureUploadRequest.getPicName());
+        }
         picture.setPicSize(uploadPictureResult.getPicSize());
         picture.setPicWidth(uploadPictureResult.getPicWidth());
         picture.setPicHeight(uploadPictureResult.getPicHeight());
@@ -376,6 +389,92 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
             picture.setReviewStatus(PictureReviewStatusEnum.REVIEWING.getValue());
         }
     }
+
+    @Override
+    public int uploadPictureByBatch(PictureUploadByBatchRequest pictureUploadByBatchRequest, User loginUser) {
+        String searchText = pictureUploadByBatchRequest.getSearchText();
+        ThrowUtils.throwIf(StrUtil.isBlank(searchText), ErrorCode.PARAMS_ERROR, "搜索内容不能为空");
+        // 格式化数量
+        Integer count = pictureUploadByBatchRequest.getCount();
+        count = (count == null || count <= 0) ? 10 : count;
+        ThrowUtils.throwIf(count > 30, ErrorCode.PARAMS_ERROR, "最多 30 条");
+        // 名称前缀，未指定时默认使用搜索词
+        String namePrefix = pictureUploadByBatchRequest.getNamePrefix();
+        if (StrUtil.isBlank(namePrefix)) {
+            namePrefix = searchText;
+        }
+        // 要抓取的地址
+        String fetchUrl = String.format("https://cn.bing.com/images/async?q=%s&mmasync=1&qft=+filterui:imagesize-wallpaper", searchText);
+        Document document;
+        try {
+            document = Jsoup.connect(fetchUrl).get();
+        } catch (IOException e) {
+            log.error("获取页面失败", e);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "获取页面失败");
+        }
+        // 每个搜索结果对应一个 a.iusc 元素，其 m 属性为 JSON，包含原图地址 murl 与缩略图地址 turl
+        Elements resultList = document.select("a.iusc");
+        if (ObjUtil.isNull(resultList) || resultList.isEmpty()) {
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "获取元素失败");
+        }
+        int uploadCount = 0;
+        for (Element result : resultList) {
+            // 优先使用原图地址（murl），保证图片质量
+            String fileUrl = parseMurl(result);
+            // 拿不到原图时，回退使用缩略图地址
+            if (StrUtil.isBlank(fileUrl)) {
+                Element imgElement = result.selectFirst("img.mimg");
+                if (imgElement != null) {
+                    fileUrl = imgElement.attr("src");
+                    // 处理缩略图地址，去除查询参数，防止出现转义问题
+                    int questionMarkIndex = fileUrl.indexOf("?");
+                    if (questionMarkIndex > -1) {
+                        fileUrl = fileUrl.substring(0, questionMarkIndex);
+                    }
+                }
+            }
+            if (StrUtil.isBlank(fileUrl)) {
+                log.info("当前链接为空，已跳过: {}", fileUrl);
+                continue;
+            }
+            // 上传图片
+            PictureUploadRequest pictureUploadRequest = new PictureUploadRequest();
+            pictureUploadRequest.setPicName(namePrefix + "_" + (uploadCount + 1));
+            try {
+                PictureVO pictureVO = this.uploadPicture(fileUrl, pictureUploadRequest, loginUser);
+                log.info("图片上传成功, id = {}", pictureVO.getId());
+                uploadCount++;
+            } catch (Exception e) {
+                log.error("图片上传失败", e);
+                continue;
+            }
+            if (uploadCount >= count) {
+                break;
+            }
+        }
+        return uploadCount;
+    }
+
+    /**
+     * 从搜索结果元素中解析原图地址（m 属性 JSON 中的 murl）
+     *
+     * @param result 搜索结果元素（a.iusc）
+     * @return 原图地址，解析失败返回 null
+     */
+    private String parseMurl(Element result) {
+        String m = result.attr("m");
+        if (StrUtil.isBlank(m)) {
+            return null;
+        }
+        try {
+            JSONObject mObj = JSONUtil.parseObj(m);
+            return mObj.getStr("murl");
+        } catch (Exception e) {
+            log.warn("解析图片元数据失败，回退使用缩略图地址: {}", e.getMessage());
+            return null;
+        }
+    }
+
 
 
 }

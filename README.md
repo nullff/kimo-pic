@@ -5,8 +5,9 @@
 ## 功能特性
 
 - **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
-- **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新）、编辑、删除、分页查询（实体与 VO 两套接口）、标签与分类
+- **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新）、编辑、删除、分页查询（实体与 VO 两套接口）、标签与分类、Bing 壁纸批量抓取（优先使用原图地址）
 - **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
+- **缓存机制**：Redis 缓存分页查询结果（随机过期时间防雪崩），Caffeine 本地缓存
 - **对象存储**：基于腾讯云 COS，按用户 id 划分目录；采用模板方法模式统一处理文件上传与 URL 抓取
 - **权限控制**：基于 `@AuthCheck` 注解 + AOP 拦截器，区分普通用户与管理员
 - **接口文档**：Knife4j + springdoc-openapi 自动生成在线接口文档
@@ -18,6 +19,8 @@
 - **ORM**: MyBatis-Plus 3.5.17（含 mybatis-plus-jsqlparser 分页插件）
 - **数据库**: MySQL 8.0
 - **对象存储**: 腾讯云 COS SDK 5.6.227
+- **缓存**: Redis（Spring Data Redis）、Caffeine 3.2.4
+- **HTML 解析**: jsoup 1.23.1（Bing 图片抓取）
 - **接口文档**: Knife4j 4.6.0 + springdoc-openapi 2.8.9
 - **工具库**: Hutool 5.8.46
 - **其他**: Lombok、Spring AOP
@@ -29,6 +32,7 @@
 - JDK 21+
 - Maven 3.9+（或使用项目自带的 `mvnw`）
 - MySQL 8.0
+- Redis 6+（缓存接口依赖，未启动仅影响缓存功能）
 - 腾讯云 COS 存储桶（用于图片存储）
 
 ### 启动步骤
@@ -63,13 +67,23 @@
        bucket: your_bucket_name
    ```
 
-4. 启动应用：
+4. 确认 Redis 服务已启动（默认 `localhost:6379`，如无特殊需求无需修改配置）：
+
+   ```yaml
+   spring:
+     data:
+       redis:
+         host: localhost
+         port: 6379
+   ```
+
+5. 启动应用：
 
    ```bash
    mvn spring-boot:run
    ```
 
-5. 访问服务：
+6. 访问服务：
 
    - 健康检查：`GET http://localhost:8123/api/health`
    - 接口文档：`http://localhost:8123/api/doc.html`（Knife4j，中文）
@@ -109,6 +123,9 @@ kimo-pic
 | `server.port` | 服务端口，默认 `8123` |
 | `server.servlet.context-path` | 接口统一前缀，默认 `/api` |
 | `spring.servlet.multipart.max-file-size` | 上传文件大小上限，默认 `10MB` |
+| `spring.data.redis.host` / `port` | Redis 地址与端口，默认 `localhost:6379` |
+| `spring.data.redis.database` | Redis 库编号，默认 `0` |
+| `spring.data.redis.connect-timeout` | Redis 连接超时（毫秒），默认 `5000` |
 | `cos.client.host` | COS 访问域名 |
 | `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
 | `cos.client.region` | COS 地域 |

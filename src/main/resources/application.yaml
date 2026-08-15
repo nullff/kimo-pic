@@ -8,6 +8,14 @@ spring:
     username: root
     password: abc123
 
+  # redis（Spring Boot 3 配置前缀为 spring.data.redis）
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 0
+      connect-timeout: 5000
+
   # 文件上传体积
   servlet:
     multipart:

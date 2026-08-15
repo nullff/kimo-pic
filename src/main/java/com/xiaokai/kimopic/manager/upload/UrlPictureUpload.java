@@ -55,8 +55,8 @@ public class UrlPictureUpload extends PictureUploadTemplate {
             if (StrUtil.isNotBlank(contentLengthStr)) {
                 try {
                     long contentLength = Long.parseLong(contentLengthStr);
-                    final long TWO_MB = 2 * 1024 * 1024L; // 限制文件大小为 2MB
-                    ThrowUtils.throwIf(contentLength > TWO_MB, ErrorCode.PARAMS_ERROR, "文件大小不能超过 2M");
+                    final long TEN_MB = 10 * 1024 * 1024L; // 限制文件大小为 10MB（与上传配置一致，兼容高清原图）
+                    ThrowUtils.throwIf(contentLength > TEN_MB, ErrorCode.PARAMS_ERROR, "文件大小不能超过 10M");
                 } catch (NumberFormatException e) {
                     throw new BusinessException(ErrorCode.PARAMS_ERROR, "文件大小格式错误");
                 }
@@ -71,15 +71,27 @@ public class UrlPictureUpload extends PictureUploadTemplate {
     @Override
     protected String getOriginFilename(Object inputSource) {
         String fileUrl = (String) inputSource;
-        // 从 URL 中提取文件名
-        return FileUtil.mainName(fileUrl);
+        // 去除 URL 查询参数后再提取文件名，避免参数污染扩展名
+        int questionMarkIndex = fileUrl.indexOf("?");
+        if (questionMarkIndex > -1) {
+            fileUrl = fileUrl.substring(0, questionMarkIndex);
+        }
+        return fileUrl.substring(fileUrl.lastIndexOf('/') + 1);
     }
 
     @Override
     protected void processFile(Object inputSource, File file) throws Exception {
         String fileUrl = (String) inputSource;
-        // 下载文件到临时目录
-        HttpUtil.downloadFile(fileUrl, file);
+        // 下载文件到临时目录（携带浏览器标识，规避部分源站的防盗链限制）
+        HttpResponse response = HttpUtil.createGet(fileUrl)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .header("Referer", "https://cn.bing.com/")
+                .execute();
+        try {
+            FileUtil.writeFromStream(response.bodyStream(), file);
+        } finally {
+            response.close();
+        }
     }
 }
 
