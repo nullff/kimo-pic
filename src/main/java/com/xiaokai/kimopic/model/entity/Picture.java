@@ -95,6 +95,12 @@ public class Picture implements Serializable {
     private Long userId;
 
     /**
+     * 空间 id
+     */
+    @Schema(description = "空间 id")
+    private Long spaceId;
+
+    /**
      * 创建时间
      */
     @Schema(description = "创建时间")
@@ -115,21 +121,25 @@ public class Picture implements Serializable {
     /**
      * 状态：0-待审核; 1-通过; 2-拒绝
      */
+    @Schema(description = "审核状态：0-待审核; 1-通过; 2-拒绝")
     private Integer reviewStatus;
 
     /**
      * 审核信息
      */
+    @Schema(description = "审核信息")
     private String reviewMessage;
 
     /**
      * 审核人 id
      */
+    @Schema(description = "审核人 id")
     private Long reviewerId;
 
     /**
      * 审核时间
      */
+    @Schema(description = "审核时间")
     private Date reviewTime;
 
 
@@ -161,6 +171,7 @@ public class Picture implements Serializable {
         sb.append(", picScale=").append(picScale);
         sb.append(", picFormat=").append(picFormat);
         sb.append(", userId=").append(userId);
+        sb.append(", spaceId=").append(spaceId);
         sb.append(", createTime=").append(createTime);
         sb.append(", editTime=").append(editTime);
         sb.append(", updateTime=").append(updateTime);

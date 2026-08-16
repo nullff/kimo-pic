@@ -1,10 +1,11 @@
 # Kimo Pic
 
-基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、图片上传（文件 / URL）、图片编辑与审核、多条件分页查询，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩并生成缩略图。
+基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、用户空间、图片上传（文件 / URL）、图片编辑与审核、多条件分页查询，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩并生成缩略图。
 
 ## 功能特性
 
 - **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
+- **空间模块**：每个用户一个私有空间（数据库唯一约束 + 用户级锁 + 事务保证唯一），支持创建（未指定名称/级别时使用默认值，非管理员仅可建普通版）、删除、编辑（本人）、更新（管理员）、单查与分页（实体 / VO 两套接口，普通用户仅能查看自己的空间）
 - **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新）、编辑、删除、分页查询（实体与 VO 两套接口）、标签与分类、Bing 壁纸批量抓取（优先使用原图地址）
 - **图片处理**：上传时通过腾讯云数据万象自动压缩为 webp 格式并生成 128×128 缩略图，压缩成功后自动删除原图节省存储空间
 - **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
@@ -45,7 +46,7 @@
    mysql -uroot -p < sql/create_table.sql
    ```
 
-   脚本会创建 `user`（用户）与 `picture`（图片，含审核字段与缩略图地址 `thumbnailUrl`）两张表及对应索引。
+   脚本会创建 `user`（用户）、`picture`（图片，含审核字段、缩略图地址 `thumbnailUrl` 与空间关联 `spaceId`）、`space`（空间，含 `userId` 唯一约束）三张表及对应索引。
 
 2. 修改 `src/main/resources/application.yaml` 中的数据库连接配置：
 
@@ -94,22 +95,22 @@
 
 ```
 kimo-pic
-├── sql/create_table.sql                # 建表脚本（user、picture）
+├── sql/create_table.sql                # 建表脚本（user、picture、space）
 ├── src/main/java/com/xiaokai/kimopic
 │   ├── annotation                      # 鉴权注解（AuthCheck）
 │   ├── aop                             # 鉴权拦截器（AuthInterceptor）
 │   ├── common                          # 通用返回封装（BaseResponse、ResultUtils、分页请求等）
 │   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件、Session、缓存）
 │   ├── constant                        # 常量（用户角色等）
-│   ├── controller                      # 控制器（User / Picture / File / Health）
+│   ├── controller                      # 控制器（User / Picture / Space / File / Health）
 │   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
 │   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现）
 │   ├── mapper                          # MyBatis-Plus Mapper 接口
 │   ├── model                           # 实体、DTO、枚举、VO
-│   │   ├── dto                         # 请求参数（user / picture / file）
-│   │   ├── entity                      # 数据库实体（User、Picture）
-│   │   ├── enums                       # 枚举（审核状态、用户角色）
-│   │   └── vo                          # 视图对象（含用户信息）
+│   │   ├── dto                         # 请求参数（user / picture / space / file）
+│   │   ├── entity                      # 数据库实体（User、Picture、Space）
+│   │   ├── enums                       # 枚举（审核状态、用户角色、空间级别）
+│   │   └── vo                          # 视图对象（含用户信息、空间信息）
 │   ├── service                         # 业务逻辑层（含实现）
 │   └── KimoPicApplication.java
 └── src/main/resources
