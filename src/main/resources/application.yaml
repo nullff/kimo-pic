@@ -15,6 +15,13 @@ spring:
       port: 6379
       database: 0
       connect-timeout: 5000
+  session:
+    timeout: 120m            # Session 超时时间，默认 30 分钟
+    redis:
+      namespace: spring:session    # 默认 spring:session，可自定义
+      flush-mode: on_save          # on_save 或 immediate（默认 on_save）
+      save-mode: on_set_attribute  # on_set_attribute / on_get_attribute / always
+
 
   # 文件上传体积
   servlet:

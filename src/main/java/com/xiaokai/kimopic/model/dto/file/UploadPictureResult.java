@@ -14,6 +14,12 @@ public class UploadPictureResult {
     private String url;
 
     /**
+     * 缩略图地址
+     */
+    @Schema(description = "缩略图访问地址")
+    private String thumbnailUrl;
+
+    /**
      * 图片名称
      */
     @Schema(description = "图片名称")

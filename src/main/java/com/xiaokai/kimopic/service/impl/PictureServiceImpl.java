@@ -179,6 +179,7 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
     private  Picture createPicture(User loginUser,PictureUploadRequest pictureUploadRequest, UploadPictureResult uploadPictureResult, Long pictureId) {
         Picture picture = new Picture();
         picture.setUrl(uploadPictureResult.getUrl());
+        picture.setThumbnailUrl(uploadPictureResult.getThumbnailUrl());
         picture.setName(uploadPictureResult.getPicName());
         if (pictureUploadRequest != null && StrUtil.isNotBlank(pictureUploadRequest.getPicName())){
             picture.setName(pictureUploadRequest.getPicName());

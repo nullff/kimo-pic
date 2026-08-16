@@ -1,14 +1,16 @@
 # Kimo Pic
 
-基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、图片上传（文件 / URL）、图片编辑与审核、多条件分页查询，图片文件存储于腾讯云 COS 对象存储。
+基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、图片上传（文件 / URL）、图片编辑与审核、多条件分页查询，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩并生成缩略图。
 
 ## 功能特性
 
 - **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
 - **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新）、编辑、删除、分页查询（实体与 VO 两套接口）、标签与分类、Bing 壁纸批量抓取（优先使用原图地址）
+- **图片处理**：上传时通过腾讯云数据万象自动压缩为 webp 格式并生成 128×128 缩略图，压缩成功后自动删除原图节省存储空间
 - **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
-- **缓存机制**：Redis 缓存分页查询结果（随机过期时间防雪崩），Caffeine 本地缓存
-- **对象存储**：基于腾讯云 COS，按用户 id 划分目录；采用模板方法模式统一处理文件上传与 URL 抓取
+- **缓存机制**：Caffeine 本地缓存 + Redis 多级缓存分页查询，两级缓存均采用 5~10 分钟随机过期时间防止雪崩；已废弃的单级缓存接口（Redis / Caffeine）保留兼容
+- **会话管理**：基于 Spring Session + Redis 的分布式会话，登录状态可跨实例共享，Session 默认超时 120 分钟
+- **对象存储**：基于腾讯云 COS，按用户 id 划分目录；采用模板方法模式统一处理文件上传与 URL 抓取；删除图片时异步清理 COS 关联对象（原图、压缩图、缩略图）
 - **权限控制**：基于 `@AuthCheck` 注解 + AOP 拦截器，区分普通用户与管理员
 - **接口文档**：Knife4j + springdoc-openapi 自动生成在线接口文档
 
@@ -19,7 +21,7 @@
 - **ORM**: MyBatis-Plus 3.5.17（含 mybatis-plus-jsqlparser 分页插件）
 - **数据库**: MySQL 8.0
 - **对象存储**: 腾讯云 COS SDK 5.6.227
-- **缓存**: Redis（Spring Data Redis）、Caffeine 3.2.4
+- **缓存**: Redis（Spring Data Redis、Spring Session Data Redis）、Caffeine 3.2.4
 - **HTML 解析**: jsoup 1.23.1（Bing 图片抓取）
 - **接口文档**: Knife4j 4.6.0 + springdoc-openapi 2.8.9
 - **工具库**: Hutool 5.8.46
@@ -32,7 +34,7 @@
 - JDK 21+
 - Maven 3.9+（或使用项目自带的 `mvnw`）
 - MySQL 8.0
-- Redis 6+（缓存接口依赖，未启动仅影响缓存功能）
+- Redis 6+（登录会话与缓存功能依赖，未启动会影响登录和缓存接口）
 - 腾讯云 COS 存储桶（用于图片存储）
 
 ### 启动步骤
@@ -43,7 +45,7 @@
    mysql -uroot -p < sql/create_table.sql
    ```
 
-   脚本会创建 `user`（用户）与 `picture`（图片，含审核字段）两张表及对应索引。
+   脚本会创建 `user`（用户）与 `picture`（图片，含审核字段与缩略图地址 `thumbnailUrl`）两张表及对应索引。
 
 2. 修改 `src/main/resources/application.yaml` 中的数据库连接配置：
 
@@ -67,7 +69,7 @@
        bucket: your_bucket_name
    ```
 
-4. 确认 Redis 服务已启动（默认 `localhost:6379`，如无特殊需求无需修改配置）：
+4. 确认 Redis 服务已启动（默认 `localhost:6379`，登录会话与缓存均依赖，如无特殊需求无需修改配置）：
 
    ```yaml
    spring:
@@ -97,7 +99,7 @@ kimo-pic
 │   ├── annotation                      # 鉴权注解（AuthCheck）
 │   ├── aop                             # 鉴权拦截器（AuthInterceptor）
 │   ├── common                          # 通用返回封装（BaseResponse、ResultUtils、分页请求等）
-│   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件）
+│   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件、Session、缓存）
 │   ├── constant                        # 常量（用户角色等）
 │   ├── controller                      # 控制器（User / Picture / File / Health）
 │   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
@@ -126,6 +128,8 @@ kimo-pic
 | `spring.data.redis.host` / `port` | Redis 地址与端口，默认 `localhost:6379` |
 | `spring.data.redis.database` | Redis 库编号，默认 `0` |
 | `spring.data.redis.connect-timeout` | Redis 连接超时（毫秒），默认 `5000` |
+| `spring.session.timeout` | Session 超时时间，默认 `120m` |
+| `spring.session.redis.namespace` | Session 在 Redis 中的 key 命名空间，默认 `spring:session` |
 | `cos.client.host` | COS 访问域名 |
 | `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
 | `cos.client.region` | COS 地域 |

@@ -3,6 +3,7 @@ package com.xiaokai.kimopic.controller;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.benmanes.caffeine.cache.Cache;
 import com.xiaokai.kimopic.annotation.AuthCheck;
 import com.xiaokai.kimopic.common.BaseResponse;
 import com.xiaokai.kimopic.common.DeleteRequest;
@@ -11,6 +12,7 @@ import com.xiaokai.kimopic.constant.UserConstant;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
+import com.xiaokai.kimopic.manager.CosManager;
 import com.xiaokai.kimopic.model.dto.picture.*;
 import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
@@ -48,7 +50,11 @@ public class PictureController {
     @Resource
     private PictureService pictureService;
     @Resource
-    private StringRedisTemplate stringRedisTemplate;;
+    private CosManager cosManager;
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private Cache<String, Object> caffeineCache;
 
 
     /**
@@ -72,7 +78,7 @@ public class PictureController {
     @PostMapping("/upload/url")
     public BaseResponse<PictureVO> uploadPictureByUrl(
             @RequestBody PictureUploadRequest pictureUploadRequest,
-            HttpServletRequest request) {
+            @Parameter(hidden = true) HttpServletRequest request) {
         User loginUser = userService.getLoginUser(request);
         String fileUrl = pictureUploadRequest.getFileUrl();
         PictureVO pictureVO = pictureService.uploadPicture(fileUrl, pictureUploadRequest, loginUser);
@@ -101,6 +107,12 @@ public class PictureController {
         // 操作数据库
         boolean result = pictureService.removeById(id);
         ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
+        // 删除 cos 数据（原图、压缩图、缩略图），清理失败不影响删除结果
+        try {
+            cosManager.deletePictureObjects(oldPicture.getUrl());
+        } catch (Exception e) {
+            log.error("删除图片 COS 对象失败, id = {}", id, e);
+        }
         return ResultUtils.success(true);
     }
 
@@ -237,6 +249,9 @@ public class PictureController {
     }
 
 
+    /**
+     * 获取图片标签和分类列表
+     */
     @Operation(summary = "获取图片标签和分类列表")
     @GetMapping("/tag_category")
     public BaseResponse<PictureTagCategory> listPictureTagCategory() {
@@ -248,11 +263,14 @@ public class PictureController {
         return ResultUtils.success(pictureTagCategory);
     }
 
+    /**
+     * 图片审核（仅管理员可用）
+     */
     @PostMapping("/review")
     @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
     @Operation(summary = "图片审核", description = "仅管理员可审核")
     public BaseResponse<Boolean> doPictureReview(@RequestBody PictureReviewRequest pictureReviewRequest,
-                                                 HttpServletRequest request) {
+                                                 @Parameter(hidden = true) HttpServletRequest request) {
         ThrowUtils.throwIf(pictureReviewRequest == null, ErrorCode.PARAMS_ERROR);
         User loginUser = userService.getLoginUser(request);
         pictureService.doPictureReview(pictureReviewRequest, loginUser);
@@ -260,12 +278,15 @@ public class PictureController {
     }
 
 
+    /**
+     * 图片批量抓取（仅管理员可用）
+     */
     @PostMapping("/upload/batch")
     @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
     @Operation(summary = "图片批量抓取", description = "仅管理员可上传")
     public BaseResponse<Integer> uploadPictureByBatch(
             @RequestBody PictureUploadByBatchRequest pictureUploadByBatchRequest,
-            HttpServletRequest request
+            @Parameter(hidden = true) HttpServletRequest request
     ) {
         ThrowUtils.throwIf(pictureUploadByBatchRequest == null, ErrorCode.PARAMS_ERROR);
         User loginUser = userService.getLoginUser(request);
@@ -274,10 +295,15 @@ public class PictureController {
     }
 
 
-    @Operation(summary = "分页获取图片 VO 列表（redis缓存）", description = "含创建用户信息，限制每页最大 20 条")
+    /**
+     * 已废弃-分页获取图片 VO 列表（redis缓存）
+     * 请改用 {@link #listPictureVOByPage}
+     */
+    @Operation(summary = "已废弃-分页获取图片 VO 列表（redis缓存）", description = "含创建用户信息，限制每页最大 20 条")
     @PostMapping("/list/page/vo/cache")
+    @Deprecated
     public BaseResponse<Page<PictureVO>> listPictureVOByPageWithCache(@RequestBody PictureQueryRequest pictureQueryRequest,
-                                                                      HttpServletRequest request) {
+                                                                      @Parameter(hidden = true) HttpServletRequest request) {
         long current = pictureQueryRequest.getCurrent();
         long size = pictureQueryRequest.getPageSize();
         User loginUser = userService.getLoginUser(request);
@@ -319,6 +345,108 @@ public class PictureController {
     }
 
 
+    /**
+     * 已废弃-分页获取图片 VO 列表（caffeine缓存）
+     * 请改用 {@link #listPictureVOByPage}
+     */
+    @Operation(summary = "已废弃-分页获取图片 VO 列表（caffeine缓存）", description = "含创建用户信息，限制每页最大 20 条")
+    @PostMapping("/list/page/vo/cache/caffeine")
+    @Deprecated
+    public BaseResponse<Page<PictureVO>> listPictureVOByPageWithCaffeine(@RequestBody PictureQueryRequest pictureQueryRequest,
+                                                                      @Parameter(hidden = true) HttpServletRequest request) {
+        long current = pictureQueryRequest.getCurrent();
+        long size = pictureQueryRequest.getPageSize();
+        User loginUser = userService.getLoginUser(request);
+        // 限制爬虫
+        ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
+        // 普通用户默认只能查看已过审的数据
+        if (!userService.isAdmin(loginUser)) {
+            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+        }
 
+        // 构建缓存 key
+        String queryCondition = JSONUtil.toJsonStr(pictureQueryRequest);
+        String hashKey = DigestUtils.md5DigestAsHex(queryCondition.getBytes());
+        String cacheKey = "listPictureVOByPage:" + hashKey;
+        // 从本地缓存中查询
+        String cachedValue = (String) caffeineCache.getIfPresent(cacheKey);
+        if (cachedValue != null) {
+            // 如果缓存命中，返回结果
+            log.info("Caffeine 缓存命中 key {}", cacheKey);
+            Page<PictureVO> cachedPage = JSONUtil.toBean(cachedValue, Page.class);
+            return ResultUtils.success(cachedPage);
+        }
+
+        // 查询数据库
+        Page<Picture> picturePage = pictureService.page(new Page<>(current, size),
+                pictureService.getQueryWrapper(pictureQueryRequest));
+        // 获取封装类
+        Page<PictureVO> pictureVOPage = pictureService.getPictureVOPage(picturePage, request);
+
+        // 存入 caffeine 缓存
+        String cacheValue = JSONUtil.toJsonStr(pictureVOPage);
+        caffeineCache.put(cacheKey, cacheValue);
+
+        // 返回结果
+        return ResultUtils.success(pictureVOPage);
+    }
+
+    /**
+     * 分页获取图片 VO 列表（多级缓存）
+     * 请改用 {@link #listPictureVOByPage}
+     */
+    @Operation(summary = "分页获取图片 VO 列表（多级缓存）", description = "含创建用户信息，限制每页最大 20 条")
+    @PostMapping("/list/page/vo/cache/multi")
+    public BaseResponse<Page<PictureVO>> listPictureVOByPageWithMultiCache(@RequestBody PictureQueryRequest pictureQueryRequest,
+                                                                         @Parameter(hidden = true) HttpServletRequest request) {
+        long current = pictureQueryRequest.getCurrent();
+        long size = pictureQueryRequest.getPageSize();
+        User loginUser = userService.getLoginUser(request);
+        // 限制爬虫
+        ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
+        // 普通用户默认只能查看已过审的数据
+        if (!userService.isAdmin(loginUser)) {
+            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+        }
+
+        // 构建缓存 key
+        String queryCondition = JSONUtil.toJsonStr(pictureQueryRequest);
+        String hashKey = DigestUtils.md5DigestAsHex(queryCondition.getBytes());
+        String cacheKey = "kimo:listPictureVOByPage:" + hashKey;
+        // 从caffeine本地缓存中查询
+        String cachedValue = (String) caffeineCache.getIfPresent(cacheKey);
+        if (cachedValue != null) {
+            // 如果缓存命中本地，返回结果
+            log.info("Caffeine 缓存命中 key {}", cacheKey);
+            Page<PictureVO> cachedPage = JSONUtil.toBean(cachedValue, Page.class);
+            return ResultUtils.success(cachedPage);
+        }
+
+        // 如果caffeine未命中，从Redis缓存中查询
+        cachedValue = stringRedisTemplate.opsForValue().get(cacheKey);
+        if (cachedValue != null) {
+            // 如果缓存命中，返回结果，并更新本地缓存
+            log.info("Redis 缓存命中 key {}", cacheKey);
+            caffeineCache.put(cacheKey, cachedValue);
+            Page<PictureVO> cachedPage = JSONUtil.toBean(cachedValue, Page.class);
+            return ResultUtils.success(cachedPage);
+        }
+
+        // 如果本地缓存和redis缓存都没有命中，查询数据库,并更新本地缓存和redis缓存
+        Page<Picture> picturePage = pictureService.page(new Page<>(current, size),
+                pictureService.getQueryWrapper(pictureQueryRequest));
+        // 获取封装类
+        Page<PictureVO> pictureVOPage = pictureService.getPictureVOPage(picturePage, request);
+
+        // 存入 caffeine 缓存 和 redis 缓存
+        String cacheValue = JSONUtil.toJsonStr(pictureVOPage);
+        caffeineCache.put(cacheKey, cacheValue);
+        // 5 - 10 分钟随机过期，防止雪崩
+        int cacheExpireTime = 300 +  RandomUtil.randomInt(0, 300);
+        stringRedisTemplate.opsForValue().set(cacheKey, cacheValue, cacheExpireTime, TimeUnit.SECONDS);
+
+        // 返回结果
+        return ResultUtils.success(pictureVOPage);
+    }
 
 }
