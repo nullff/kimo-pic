@@ -3,10 +3,7 @@ package com.xiaokai.kimopic.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.IService;
-import com.xiaokai.kimopic.model.dto.picture.PictureQueryRequest;
-import com.xiaokai.kimopic.model.dto.picture.PictureReviewRequest;
-import com.xiaokai.kimopic.model.dto.picture.PictureUploadByBatchRequest;
-import com.xiaokai.kimopic.model.dto.picture.PictureUploadRequest;
+import com.xiaokai.kimopic.model.dto.picture.*;
 import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.vo.picture.PictureVO;
@@ -104,4 +101,9 @@ public interface PictureService extends IService<Picture> {
             User loginUser
     );
 
+    void checkPictureAuth(User loginUser, Picture picture);
+
+    void deletePicture(long pictureId, User loginUser);
+
+    void editPicture(PictureEditRequest pictureEditRequest, User loginUser);
 }

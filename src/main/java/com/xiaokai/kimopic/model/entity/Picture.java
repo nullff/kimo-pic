@@ -95,7 +95,7 @@ public class Picture implements Serializable {
     private Long userId;
 
     /**
-     * 空间 id
+     * 空间 id,为 null 表示默认公共空间
      */
     @Schema(description = "空间 id")
     private Long spaceId;

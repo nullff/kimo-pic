@@ -9,10 +9,12 @@ import com.xiaokai.kimopic.constant.UserConstant;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
+import com.xiaokai.kimopic.model.dto.space.SpaceAddRequest;
 import com.xiaokai.kimopic.model.dto.user.*;
 import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.vo.user.LoginUserVO;
 import com.xiaokai.kimopic.model.vo.user.UserVO;
+import com.xiaokai.kimopic.service.SpaceService;
 import com.xiaokai.kimopic.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -31,6 +33,8 @@ public class UserController {
 
     @Resource
     private UserService userService;
+    @Resource
+    private SpaceService spaceService;
 
     /**
      * 用户注册
@@ -43,6 +47,15 @@ public class UserController {
         String userPassword = userRegisterRequest.getUserPassword();
         String checkPassword = userRegisterRequest.getCheckPassword();
         long result = userService.userRegister(userAccount, userPassword, checkPassword);
+        //用户注册后应该自动创建空间
+        User loginUser = null;
+        if (result > 0) {
+            loginUser = userService.getById(result);
+        }
+        SpaceAddRequest spaceAddRequest = new SpaceAddRequest();
+        spaceAddRequest.setSpaceName(loginUser.getUserAccount() + "的空间");
+        long spaceResult = spaceService.createSpace(spaceAddRequest, loginUser);
+        ThrowUtils.throwIf(spaceResult <= 0, ErrorCode.OPERATION_ERROR, "个人空间创建失败");
         return ResultUtils.success(result);
     }
 

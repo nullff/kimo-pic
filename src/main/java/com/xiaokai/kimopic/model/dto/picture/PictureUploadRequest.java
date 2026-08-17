@@ -26,6 +26,12 @@ public class PictureUploadRequest implements Serializable {
     @Schema(description = "图片名称")
     private String picName;
 
+    /**
+     * 空间 id
+     */
+    @Schema(description = "空间 id")
+    private Long spaceId;
+
 
     private static final long serialVersionUID = 1L;
 }

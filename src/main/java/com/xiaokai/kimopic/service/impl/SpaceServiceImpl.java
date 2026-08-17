@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -50,8 +51,11 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
     @Resource
     private TransactionTemplate transactionTemplate;
 
+    // 锁池
+    private static final ConcurrentHashMap<Long, Object> LOCK_POOL = new ConcurrentHashMap<>();
+
     /**
-     * 已废弃-创建空间-请改用加所加事务版本
+     * 已废弃-创建空间-请改用加锁加事务版本
      *
      * @param spaceAddRequest 空间创建请求（名称 + 级别）
      * @param loginUser       当前登录用户（提供用户 id）
@@ -79,6 +83,7 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
 
     @Override
     public long createSpace(SpaceAddRequest spaceAddRequest, User loginUser) {
+        ThrowUtils.throwIf(spaceAddRequest == null, ErrorCode.PARAMS_ERROR);
         // 在此处将实体类和 DTO 进行转换
         Space space = new Space();
         BeanUtils.copyProperties(spaceAddRequest, space);
@@ -99,21 +104,26 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
         if (SpaceLevelEnum.COMMON.getValue() != space.getSpaceLevel() && !userService.isAdmin(loginUser)) {
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "无权限创建指定级别的空间");
         }
-        // 针对用户进行加锁
-        String lock = String.valueOf(userId).intern();
+        // 针对用户进行加锁（数据库字段也要设置唯一索引兜底）
+        Object lock = LOCK_POOL.computeIfAbsent(userId, key -> new Object());
         synchronized (lock) {
-            Long newSpaceId = transactionTemplate.execute(status -> {
-                boolean exists = this.lambdaQuery().eq(Space::getUserId, userId).exists();
-                ThrowUtils.throwIf(exists, ErrorCode.OPERATION_ERROR, "每个用户只能有一个私有空间");
+            try {
+                Long newSpaceId = transactionTemplate.execute(status -> {
+                    boolean exists = this.lambdaQuery().eq(Space::getUserId, userId).exists();
+                    ThrowUtils.throwIf(exists, ErrorCode.OPERATION_ERROR, "每个用户只能有一个私有空间");
 
-                // 写入数据库
-                boolean result = this.save(space);
-                ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "创建空间失败");
-                return space.getId(); // 返回新空间 id
-            });
+                    // 写入数据库
+                    boolean result = this.save(space);
+                    ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "创建空间失败");
+                    return space.getId(); // 返回新空间 id
+                });
 
-            // 返回新空间 id，使用Optional包装
-            return Optional.ofNullable(newSpaceId).orElseThrow(() -> new BusinessException(ErrorCode.OPERATION_ERROR, "创建空间失败"));
+                // 返回新空间 id，使用Optional包装
+                return Optional.ofNullable(newSpaceId).orElseThrow(() -> new BusinessException(ErrorCode.OPERATION_ERROR, "创建空间失败"));
+            }finally {
+                // 释放锁,防止内存泄漏
+                LOCK_POOL.remove(userId);
+            }
         }
     }
 
