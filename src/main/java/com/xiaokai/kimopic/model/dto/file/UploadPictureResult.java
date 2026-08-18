@@ -55,4 +55,9 @@ public class UploadPictureResult {
     @Schema(description = "图片格式", example = "jpg")
     private String picFormat;
 
+    /**
+     * 图片主色调
+     */
+    @Schema(description = "图片主色调")
+    private String picColor;
 }

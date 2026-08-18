@@ -96,3 +96,8 @@ CREATE INDEX idx_spaceId ON picture (spaceId);
 
 -- 添加唯一约束
 ALTER TABLE space ADD UNIQUE KEY uk_userId (userId);
+
+-- 图片添加主色调信息
+ALTER TABLE picture
+    ADD COLUMN picColor varchar(16) null comment '图片主色调';
+

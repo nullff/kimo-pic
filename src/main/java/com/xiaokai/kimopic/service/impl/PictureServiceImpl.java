@@ -25,10 +25,12 @@ import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.enums.PictureReviewStatusEnum;
 import com.xiaokai.kimopic.model.vo.picture.PictureVO;
 import com.xiaokai.kimopic.model.vo.user.UserVO;
+import com.github.benmanes.caffeine.cache.Cache;
 import com.xiaokai.kimopic.service.PictureService;
 import com.xiaokai.kimopic.mapper.PictureMapper;
 import com.xiaokai.kimopic.service.SpaceService;
 import com.xiaokai.kimopic.service.UserService;
+import com.xiaokai.kimopic.utils.ColorSimilarUtils;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -37,15 +39,23 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.springframework.beans.BeanUtils;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.awt.*;
 import java.io.IOException;
-import java.util.Date;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.stream.Collectors;
 
 /**
@@ -74,8 +84,29 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
 
     @Resource
     private SpaceService spaceService;
-    @Autowired
+    @Resource
     private CosManager cosManager;
+
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    // 本地缓存（Caffeine）与远程缓存（Redis），用于清理图片分页列表缓存
+    @Resource
+    private Cache<String, Object> caffeineCache;
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+
+    // 线程池
+    @Resource
+    private ThreadPoolExecutor customExecutor;
+
+    // 图片分页列表缓存 key 前缀（需与 PictureController 多级缓存接口的 key 保持一致）
+    private static final String LIST_CACHE_KEY_PREFIX = "kimo:listPictureVOByPage:";
+
+    // 空间配额操作锁池（按空间 id 加锁，保证并发上传/删除时配额校验与扣减的原子性）
+    private static final ConcurrentHashMap<Long, Object> SPACE_LOCK_POOL = new ConcurrentHashMap<>();
+
+
 
 
     /**
@@ -90,26 +121,19 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
     @Override
     public PictureVO uploadPicture(Object inputSource, PictureUploadRequest pictureUploadRequest, User loginUser) {
         ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR, "请先登录");
-        // 校验空间id是否存在，如果存在还要校验是否有空间权限
-        Long spaceId = pictureUploadRequest.getSpaceId();
-        if (spaceId != null) {
-            Space space = spaceService.getById(spaceId);
-            ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
-            // 必须空间创建人才能上传
-            if (!space.getUserId().equals(loginUser.getId())) {
-                throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "无权限上传该空间");
-            }
-        }
         ThrowUtils.throwIf(inputSource == null, ErrorCode.PARAMS_ERROR, "输入源为空");
+        Long spaceId = pictureUploadRequest.getSpaceId();
         // 用于判断是新增还是更新图片
         Long pictureId = null;
         if (pictureUploadRequest != null) {
             pictureId = pictureUploadRequest.getId();
         }
+        // 旧图片（更新时用于计算配额增量）
+        Picture oldPicture = null;
 
         // 如果是更新图片，需要校验图片是否存在
         if (pictureId != null) {
-            Picture oldPicture = this.getById(pictureId);
+            oldPicture = this.getById(pictureId);
             ThrowUtils.throwIf(oldPicture == null, ErrorCode.NOT_FOUND_ERROR, "图片不存在");
             // 仅本人或管理员可编辑
             if (!oldPicture.getUserId().equals(loginUser.getId()) && !userService.isAdmin(loginUser)) {
@@ -126,6 +150,22 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
                 if (ObjUtil.notEqual(spaceId, oldPicture.getSpaceId())) {
                     throw new BusinessException(ErrorCode.PARAMS_ERROR, "空间 id 不一致");
                 }
+            }
+        }
+
+        // 校验空间id是否存在，如果存在还要校验是否有空间权限
+        // 空间权限校验
+
+        if (spaceId != null) {
+            Space space = spaceService.getById(spaceId);
+            ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+            // 必须空间创建人（管理员）才能上传
+            if (!loginUser.getId().equals(space.getUserId())) {
+                throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
+            }
+            // 新增时快速校验条数（避免上传后才暴露额度不足，锁内事务会做精确校验）
+            if (pictureId == null && space.getTotalCount() >= space.getMaxCount()) {
+                throw new BusinessException(ErrorCode.OPERATION_ERROR, "空间条数不足");
             }
         }
 
@@ -150,9 +190,91 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         }
         UploadPictureResult uploadPictureResult = pictureUploadTemplate.uploadPicture(inputSource, uploadPathPrefix);
         // 构造要入库的图片信息
-        Picture picture = createPicture(loginUser,pictureUploadRequest, uploadPictureResult, pictureId);
-        boolean result = this.saveOrUpdate(picture);
-        ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "图片上传失败");
+        Picture picture = new Picture();
+        picture.setUrl(uploadPictureResult.getUrl());
+        picture.setThumbnailUrl(uploadPictureResult.getThumbnailUrl());
+        picture.setName(uploadPictureResult.getPicName());
+        if (pictureUploadRequest != null && StrUtil.isNotBlank(pictureUploadRequest.getPicName())){
+            picture.setName(pictureUploadRequest.getPicName());
+        }
+        picture.setPicSize(uploadPictureResult.getPicSize());
+        picture.setPicWidth(uploadPictureResult.getPicWidth());
+        picture.setPicHeight(uploadPictureResult.getPicHeight());
+        picture.setPicScale(uploadPictureResult.getPicScale());
+        picture.setPicFormat(uploadPictureResult.getPicFormat());
+        picture.setPicColor(uploadPictureResult.getPicColor());
+        picture.setUserId(loginUser.getId());
+        picture.setSpaceId(spaceId);
+        // 补充审核参数
+        fillReviewParams(picture, loginUser);
+        // 如果 pictureId 不为空，表示更新，否则是新增
+        if (pictureId != null) {
+            // 如果是更新，需要补充 id 和编辑时间
+            picture.setId(pictureId);
+            picture.setEditTime(new Date());
+        }
+        // 保存图片 + 维护空间配额（锁池 + 事务，保证并发下配额校验与扣减的原子性）
+        Long finalSpaceId = spaceId;
+        Long finalPictureId = pictureId;
+        Long finalOldPicSize = oldPicture == null ? null : oldPicture.getPicSize();
+        if (finalSpaceId == null) {
+            // 公共图库，无配额逻辑
+            boolean result = this.saveOrUpdate(picture);
+            ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "图片上传失败");
+        } else {
+            // 针对空间加锁（同一空间的并发上传/更新串行执行）
+            Object lock = SPACE_LOCK_POOL.computeIfAbsent(finalSpaceId, key -> new Object());
+            synchronized (lock) {
+                try {
+                    transactionTemplate.execute(status -> {
+                        // 事务内重读空间，基于最新额度做精确校验（区分新增/更新）
+                        Space space = spaceService.getById(finalSpaceId);
+                        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                        long picSize = picture.getPicSize() == null ? 0 : picture.getPicSize();
+                        if (finalPictureId == null) {
+                            // 新增：校验条数 + 大小
+                            ThrowUtils.throwIf(space.getTotalCount() + 1 > space.getMaxCount(),
+                                    ErrorCode.OPERATION_ERROR, "空间条数不足");
+                            ThrowUtils.throwIf(space.getTotalSize() + picSize > space.getMaxSize(),
+                                    ErrorCode.OPERATION_ERROR, "空间大小不足");
+                        } else {
+                            // 更新：条数不变，仅按大小增量校验
+                            long oldPicSize = finalOldPicSize == null ? 0 : finalOldPicSize;
+                            ThrowUtils.throwIf(space.getTotalSize() + picSize - oldPicSize > space.getMaxSize(),
+                                    ErrorCode.OPERATION_ERROR, "空间大小不足");
+                        }
+                        // 写入图片
+                        boolean result = this.saveOrUpdate(picture);
+                        ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "图片上传失败");
+                        // 维护空间配额
+                        if (finalPictureId == null) {
+                            // 新增：条数 + 1，大小 + 新图大小
+                            boolean update = spaceService.lambdaUpdate()
+                                    .eq(Space::getId, finalSpaceId)
+                                    .setSql("totalCount = totalCount + 1")
+                                    .setSql("totalSize = totalSize + " + picSize)
+                                    .update();
+                            ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "额度更新失败");
+                        } else {
+                            // 更新：条数不变，大小按新旧差值调整
+                            long delta = picSize - (finalOldPicSize == null ? 0 : finalOldPicSize);
+                            if (delta != 0) {
+                                boolean update = spaceService.lambdaUpdate()
+                                        .eq(Space::getId, finalSpaceId)
+                                        .setSql("totalSize = totalSize + " + delta)
+                                        .update();
+                                ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "额度更新失败");
+                            }
+                        }
+                        return picture;
+                    });
+                } finally {
+                    // 释放锁，防止内存泄漏
+                    SPACE_LOCK_POOL.remove(finalSpaceId);
+                }
+            }
+        }
+
         PictureVO pictureVO = PictureVO.objToVo(picture);
         // 获取用户信息
         UserVO userVO = userService.getUserVO(loginUser);
@@ -225,6 +347,7 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         picture.setPicHeight(uploadPictureResult.getPicHeight());
         picture.setPicScale(uploadPictureResult.getPicScale());
         picture.setPicFormat(uploadPictureResult.getPicFormat());
+        picture.setPicColor(uploadPictureResult.getPicColor());
         picture.setUserId(loginUser.getId());
         picture.setSpaceId(pictureUploadRequest.getSpaceId());
         // 补充审核参数
@@ -271,6 +394,9 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         String reviewMessage = pictureQueryRequest.getReviewMessage();
         Long spaceId = pictureQueryRequest.getSpaceId();
         Boolean nullSpaceId = pictureQueryRequest.isNullSpaceId();
+        Date startEditTime = pictureQueryRequest.getStartEditTime();
+        Date endEditTime = pictureQueryRequest.getEndEditTime();
+
         // 从多字段中搜索
         if (StrUtil.isNotBlank(searchText)) {
             // 需要拼接查询条件
@@ -294,6 +420,8 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         queryWrapper.eq(ObjUtil.isNotEmpty(picScale), "picScale", picScale);
         queryWrapper.eq(ObjUtil.isNotEmpty(spaceId), "spaceId", spaceId);
         queryWrapper.isNull(nullSpaceId, "spaceId");
+        queryWrapper.ge(ObjUtil.isNotEmpty(startEditTime), "editTime", startEditTime);
+        queryWrapper.lt(ObjUtil.isNotEmpty(endEditTime), "editTime", endEditTime);
 
         // JSON 数组查询
         if (CollUtil.isNotEmpty(tags)) {
@@ -555,9 +683,34 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         ThrowUtils.throwIf(oldPicture == null, ErrorCode.NOT_FOUND_ERROR);
         // 校验权限
         checkPictureAuth(loginUser, oldPicture);
-        // 操作数据库
-        boolean result = this.removeById(pictureId);
-        ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
+        // 删除图片 + 扣减空间配额（同一事务；锁池保证与上传的配额操作串行）
+        Long spaceId = oldPicture.getSpaceId();
+        if (spaceId == null) {
+            // 公共图库，无配额逻辑
+            boolean result = this.removeById(pictureId);
+            ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
+        } else {
+            Object lock = SPACE_LOCK_POOL.computeIfAbsent(spaceId, key -> new Object());
+            synchronized (lock) {
+                try {
+                    transactionTemplate.execute(status -> {
+                        boolean result = this.removeById(pictureId);
+                        ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
+                        long picSize = oldPicture.getPicSize() == null ? 0 : oldPicture.getPicSize();
+                        boolean update = spaceService.lambdaUpdate()
+                                .eq(Space::getId, spaceId)
+                                .setSql("totalCount = totalCount - 1")
+                                .setSql("totalSize = totalSize - " + picSize)
+                                .update();
+                        ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "额度更新失败");
+                        return true;
+                    });
+                } finally {
+                    // 释放锁，防止内存泄漏
+                    SPACE_LOCK_POOL.remove(spaceId);
+                }
+            }
+        }
         // 异步清理文件
         cosManager.deleteObject(oldPicture.getUrl());
     }
@@ -592,8 +745,281 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
         ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
     }
 
+    /**
+     * 刷新图片分页列表缓存（清除 Caffeine 与 Redis 中 kimo:listPictureVOByPage:* 缓存）
+     * 下次用户访问时重新查询数据库并生成缓存
+     *
+     * @return 统计结果：caffeine 删除数 / redis 删除数
+     */
+    @Override
+    public Map<String, Long> refreshPictureListCache() {
+        Map<String, Long> resultMap = new HashMap<>();
+        // 1. 清理 Caffeine 本地缓存（按 key 前缀匹配）
+        Set<String> localKeys = caffeineCache.asMap().keySet().stream()
+                .filter(key -> StrUtil.startWith(key, LIST_CACHE_KEY_PREFIX))
+                .collect(Collectors.toSet());
+        if (CollUtil.isNotEmpty(localKeys)) {
+            caffeineCache.invalidateAll(localKeys);
+        }
+        resultMap.put("caffeineDeletedCount", (long) localKeys.size());
+
+        // 2. 清理 Redis 缓存（SCAN 匹配前缀，避免 KEYS 命令阻塞）
+        Set<String> redisKeys = stringRedisTemplate.execute((RedisCallback<Set<String>>) connection -> {
+            Set<String> keys = new HashSet<>();
+            try (Cursor<byte[]> cursor = connection.scan(ScanOptions.scanOptions()
+                    .match(LIST_CACHE_KEY_PREFIX + "*")
+                    .count(1000)
+                    .build())) {
+                while (cursor.hasNext()) {
+                    keys.add(new String(cursor.next(), StandardCharsets.UTF_8));
+                }
+            }
+            return keys;
+        });
+        if (CollUtil.isNotEmpty(redisKeys)) {
+            stringRedisTemplate.delete(redisKeys);
+        }
+        resultMap.put("redisDeletedCount", redisKeys == null ? 0L : (long) redisKeys.size());
+        return resultMap;
+    }
+
+    /**
+     * 修复图片主色调（仅管理员）
+     * 对 picColor 为空的图片，复用现有 URL 上传流程重新上传更新，补充主色调信息，并同步空间配额
+     * 单张图片失败不影响整体，最后按空间累计 picSize 差值调整配额
+     *
+     * @param loginUser 当前操作人（仅管理员）
+     * @return 统计结果：总图片数 / 成功数 / 失败数
+     */
+    @Override
+    public Map<String, Long> repairEmptyPicColor(User loginUser) {
+        ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR);
+        // 仅管理员可操作（接口层已校验，此处兜底）
+        if (!userService.isAdmin(loginUser)) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "仅管理员可操作");
+        }
+        // 查询 picColor 为空（null 或空串）的图片
+        List<Picture> pictureList = this.lambdaQuery()
+                .and(wrapper -> wrapper.isNull(Picture::getPicColor).or().eq(Picture::getPicColor, ""))
+                .list();
+        long successCount = 0;
+        long failCount = 0;
+        // 按空间累计修复前后 picSize 差值，用于同步空间配额
+        Map<Long, Long> spaceIdDeltaMap = new HashMap<>();
+        for (Picture picture : pictureList) {
+            Long pictureId = picture.getId();
+            String oldUrl = picture.getUrl();
+            Long oldSpaceId = picture.getSpaceId();
+            long oldPicSize = picture.getPicSize() == null ? 0 : picture.getPicSize();
+            try {
+                // 复用现有上传流程：以图片地址为输入源重新上传（生成新的压缩图/缩略图，附带主色调）
+                String uploadPathPrefix = oldSpaceId == null
+                        ? String.format("public/%s", picture.getUserId())
+                        : String.format("space/%s", oldSpaceId);
+                UploadPictureResult uploadPictureResult = urlPictureUpload.uploadPicture(oldUrl, uploadPathPrefix);
+                if (StrUtil.isBlank(uploadPictureResult.getPicColor())) {
+                    log.warn("图片重新上传后仍未获取到主色调, pictureId = {}", pictureId);
+                }
+                // 更新图片记录（仅更新图片属性，保留名称/简介/审核状态等）
+                Picture updatePicture = new Picture();
+                updatePicture.setId(pictureId);
+                updatePicture.setUrl(uploadPictureResult.getUrl());
+                updatePicture.setThumbnailUrl(uploadPictureResult.getThumbnailUrl());
+                updatePicture.setPicSize(uploadPictureResult.getPicSize());
+                updatePicture.setPicWidth(uploadPictureResult.getPicWidth());
+                updatePicture.setPicHeight(uploadPictureResult.getPicHeight());
+                updatePicture.setPicScale(uploadPictureResult.getPicScale());
+                updatePicture.setPicFormat(uploadPictureResult.getPicFormat());
+                updatePicture.setPicColor(uploadPictureResult.getPicColor());
+                updatePicture.setEditTime(new Date());
+                boolean update = this.updateById(updatePicture);
+                ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "更新图片失败");
+                // 同步空间配额差值（公共图库无配额）
+                if (oldSpaceId != null) {
+                    long newPicSize = uploadPictureResult.getPicSize() == null ? 0 : uploadPictureResult.getPicSize();
+                    spaceIdDeltaMap.merge(oldSpaceId, newPicSize - oldPicSize, Long::sum);
+                }
+                // 异步清理旧图片文件（原图/压缩图/缩略图）
+                cosManager.deletePictureObjects(oldUrl);
+                successCount++;
+            } catch (Exception e) {
+                failCount++;
+                log.error("修复图片主色调失败, pictureId = {}", pictureId, e);
+            }
+        }
+        // 同步空间配额（锁池 + 事务，按空间累计 picSize 差值）
+        adjustSpaceSize(spaceIdDeltaMap);
+        Map<String, Long> resultMap = new HashMap<>();
+        resultMap.put("totalCount", (long) pictureList.size());
+        resultMap.put("successCount", successCount);
+        resultMap.put("failCount", failCount);
+        return resultMap;
+    }
+
+    /**
+     * 按空间累计 picSize 差值调整配额 totalSize（锁池 + 事务）
+     *
+     * @param spaceIdDeltaMap 空间 id -> picSize 差值
+     */
+    private void adjustSpaceSize(Map<Long, Long> spaceIdDeltaMap) {
+        for (Map.Entry<Long, Long> entry : spaceIdDeltaMap.entrySet()) {
+            Long spaceId = entry.getKey();
+            long delta = entry.getValue();
+            if (delta == 0) {
+                continue;
+            }
+            Object lock = SPACE_LOCK_POOL.computeIfAbsent(spaceId, key -> new Object());
+            synchronized (lock) {
+                try {
+                    transactionTemplate.execute(status -> {
+                        boolean update = spaceService.lambdaUpdate()
+                                .eq(Space::getId, spaceId)
+                                .setSql("totalSize = totalSize + " + delta)
+                                .update();
+                        ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "额度更新失败");
+                        return true;
+                    });
+                } finally {
+                    // 释放锁，防止内存泄漏
+                    SPACE_LOCK_POOL.remove(spaceId);
+                }
+            }
+        }
+    }
 
 
+
+    @Override
+    public List<PictureVO> searchPictureByColor(Long spaceId, String picColor, User loginUser) {
+        // 1. 校验参数
+        ThrowUtils.throwIf(spaceId == null || StrUtil.isBlank(picColor), ErrorCode.PARAMS_ERROR);
+        ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR);
+        // 2. 校验空间权限
+        Space space = spaceService.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+        if (!loginUser.getId().equals(space.getUserId())) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间访问权限");
+        }
+        // 3. 查询该空间下所有图片（必须有主色调）
+        List<Picture> pictureList = this.lambdaQuery()
+                .eq(Picture::getSpaceId, spaceId)
+                .isNotNull(Picture::getPicColor)
+                .list();
+        // 如果没有图片，直接返回空列表
+        if (CollUtil.isEmpty(pictureList)) {
+            return Collections.emptyList();
+        }
+        // 将目标颜色转为 Color 对象
+        Color targetColor = Color.decode(picColor);
+        // 4. 计算相似度并排序
+        List<Picture> sortedPictures = pictureList.stream()
+                .sorted(Comparator.comparingDouble(picture -> {
+                    // 提取图片主色调
+                    String hexColor = picture.getPicColor();
+                    // 没有主色调的图片放到最后
+                    if (StrUtil.isBlank(hexColor)) {
+                        return Double.MAX_VALUE;
+                    }
+                    Color pictureColor = Color.decode(hexColor);
+                    // 越大越相似
+                    return -ColorSimilarUtils.calculateSimilarity(targetColor, pictureColor);
+                }))
+                // 取前 20 个
+                .limit(20)
+                .collect(Collectors.toList());
+
+        // 转换为 PictureVO
+        return sortedPictures.stream()
+                .map(PictureVO::objToVo)
+                .collect(Collectors.toList());
+    }
+
+
+
+    /**
+     * 批量编辑图片（分类、标签）
+     *
+     * @param pictureEditByBatchRequest 编辑请求
+     * @param loginUser 当前用户
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void editPictureByBatch(PictureEditByBatchRequest pictureEditByBatchRequest, User loginUser) {
+        List<Long> pictureIdList = pictureEditByBatchRequest.getPictureIdList();
+        Long spaceId = pictureEditByBatchRequest.getSpaceId();
+        String category = pictureEditByBatchRequest.getCategory();
+        List<String> tags = pictureEditByBatchRequest.getTags();
+
+        // 1. 校验参数
+        ThrowUtils.throwIf(spaceId == null || CollUtil.isEmpty(pictureIdList), ErrorCode.PARAMS_ERROR);
+        ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR);
+        // 2. 校验空间权限
+        Space space = spaceService.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+        if (!loginUser.getId().equals(space.getUserId())) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间访问权限");
+        }
+
+        // 3. 查询指定图片，仅选择需要的字段
+        List<Picture> pictureList = this.lambdaQuery()
+                .select(Picture::getId, Picture::getSpaceId)
+                .eq(Picture::getSpaceId, spaceId)
+                .in(Picture::getId, pictureIdList)
+                .list();
+
+        if (pictureList.isEmpty()) {
+            return;
+        }
+
+        // 4. 批量重命名（替换 {序号} 动态变量，未传 nameRule 时跳过）
+        String nameRule = pictureEditByBatchRequest.getNameRule();
+        fillPictureWithNameRule(pictureList, nameRule);
+
+        // 5. 分批异步更新分类、标签和名称（避免长事务，每批 100 条提交到线程池处理）
+        int batchSize = 100;
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        for (int i = 0; i < pictureList.size(); i += batchSize) {
+            List<Picture> batch = pictureList.subList(i, Math.min(i + batchSize, pictureList.size()));
+            // 异步处理每批数据
+            CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
+                batch.forEach(picture -> {
+                    if (StrUtil.isNotBlank(category)) {
+                        picture.setCategory(category);
+                    }
+                    if (CollUtil.isNotEmpty(tags)) {
+                        picture.setTags(JSONUtil.toJsonStr(tags));
+                    }
+                });
+                boolean result = this.updateBatchById(batch);
+                if (!result) {
+                    throw new BusinessException(ErrorCode.OPERATION_ERROR, "批量更新图片失败");
+                }
+            }, customExecutor);
+            futures.add(future);
+        }
+
+        // 6. 等待所有批次任务完成
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+    }
+
+    /**
+     * 填充图片名称（支持 {序号} 动态变量，按列表顺序从 1 递增）
+     */
+    private void fillPictureWithNameRule(List<Picture> pictureList, String nameRule) {
+        if (CollUtil.isEmpty(pictureList) || StrUtil.isBlank(nameRule)) {
+            return;
+        }
+        long count = 1;
+        try {
+            for (Picture picture : pictureList) {
+                String pictureName = nameRule.replaceAll("\\{序号}", String.valueOf(count++));
+                picture.setName(pictureName);
+            }
+        } catch (Exception e) {
+            log.error("名称解析错误", e);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "名称解析错误");
+        }
+    }
 
 
 }

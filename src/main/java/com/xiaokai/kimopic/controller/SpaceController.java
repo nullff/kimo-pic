@@ -15,6 +15,8 @@ import com.xiaokai.kimopic.model.dto.space.SpaceQueryRequest;
 import com.xiaokai.kimopic.model.dto.space.SpaceUpdateRequest;
 import com.xiaokai.kimopic.model.entity.Space;
 import com.xiaokai.kimopic.model.entity.User;
+import com.xiaokai.kimopic.model.enums.SpaceLevelEnum;
+import com.xiaokai.kimopic.model.vo.space.SpaceLevel;
 import com.xiaokai.kimopic.model.vo.space.SpaceVO;
 import com.xiaokai.kimopic.service.SpaceService;
 import com.xiaokai.kimopic.service.UserService;
@@ -27,7 +29,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Tag(name = "空间管理", description = "用户空间创建、查询、编辑接口")
 @RestController
@@ -56,7 +62,7 @@ public class SpaceController {
     /**
      * 删除空间
      */
-    @Operation(summary = "删除空间", description = "仅本人或管理员可删除")
+    @Operation(summary = "删除空间", description = "删除空间后会级联删除所有该空间下的图片，谨慎操作！")
     @PostMapping("/delete")
     public BaseResponse<Boolean> deleteSpace(@RequestBody DeleteRequest deleteRequest,
                                              @Parameter(hidden = true) HttpServletRequest request) {
@@ -65,16 +71,7 @@ public class SpaceController {
         }
         User loginUser = userService.getLoginUser(request);
         long id = deleteRequest.getId();
-        // 判断是否存在
-        Space oldSpace = spaceService.getById(id);
-        ThrowUtils.throwIf(oldSpace == null, ErrorCode.NOT_FOUND_ERROR);
-        // 仅本人或管理员可删除
-        if (!oldSpace.getUserId().equals(loginUser.getId()) && !userService.isAdmin(loginUser)) {
-            throw new BusinessException(ErrorCode.NO_AUTH_ERROR);
-        }
-        // 操作数据库
-        boolean result = spaceService.removeById(id);
-        ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
+        spaceService.deleteSpace(id, loginUser);
         return ResultUtils.success(true);
     }
 
@@ -208,5 +205,36 @@ public class SpaceController {
         // 获取封装类
         return ResultUtils.success(spaceService.getSpaceVOPage(spacePage, request));
     }
+
+
+    /**
+     * 为所有未创建空间的用户批量创建空间（兼容老用户）
+     */
+    @Operation(summary = "为未创建空间的用户批量创建空间（仅管理员）", description = "检查所有用户是否已创建私人空间，为未创建的用户一键创建")
+    @PostMapping("/batch/create")
+    @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
+    public BaseResponse<Map<String, Long>> batchCreateSpace(@Parameter(hidden = true) HttpServletRequest request) {
+        User loginUser = userService.getLoginUser(request);
+        Map<String, Long> resultMap = spaceService.batchCreateSpaceForAllUsers(loginUser);
+        return ResultUtils.success(resultMap);
+    }
+
+
+    /**
+     * 获取空间等级列表
+     */
+    @Operation(summary = "获取空间等级列表", description = "包含空间等级的详细信息")
+    @GetMapping("/list/level")
+    public BaseResponse<List<SpaceLevel>> listSpaceLevel() {
+        List<SpaceLevel> spaceLevelList = Arrays.stream(SpaceLevelEnum.values()) // 获取所有枚举
+                .map(spaceLevelEnum -> new SpaceLevel(
+                        spaceLevelEnum.getValue(),
+                        spaceLevelEnum.getText(),
+                        spaceLevelEnum.getMaxCount(),
+                        spaceLevelEnum.getMaxSize()))
+                .collect(Collectors.toList());
+        return ResultUtils.success(spaceLevelList);
+    }
+
 
 }

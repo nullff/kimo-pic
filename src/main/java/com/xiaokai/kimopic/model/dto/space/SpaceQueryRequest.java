@@ -7,6 +7,7 @@ import lombok.EqualsAndHashCode;
 
 import java.io.Serializable;
 
+@Schema(description = "空间查询请求参数")
 @EqualsAndHashCode(callSuper = true)
 @Data
 public class SpaceQueryRequest extends PageRequest implements Serializable {

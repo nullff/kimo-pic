@@ -8,7 +8,11 @@ import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.vo.picture.PictureVO;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.Map;
 
 
 /**
@@ -106,4 +110,40 @@ public interface PictureService extends IService<Picture> {
     void deletePicture(long pictureId, User loginUser);
 
     void editPicture(PictureEditRequest pictureEditRequest, User loginUser);
+
+    /**
+     * 刷新图片分页列表缓存（清除 Caffeine 与 Redis 中 kimo:listPictureVOByPage:* 缓存）
+     *
+     * @return 统计结果：caffeine 删除数 / redis 删除数
+     */
+    Map<String, Long> refreshPictureListCache();
+
+    /**
+     * 修复图片主色调（仅管理员）
+     * 对 picColor 为空的图片，复用现有上传流程重新上传更新，补充主色调信息，并同步空间配额
+     *
+     * @param loginUser 当前操作人（仅管理员）
+     * @return 统计结果：总图片数 / 成功数 / 失败数
+     */
+    Map<String, Long> repairEmptyPicColor(User loginUser);
+
+    /**
+     * 按颜色搜索图片
+     *
+     * @param spaceId   空间 id（为空表示公共图库）
+     * @param picColor  图片主色调
+     * @param loginUser 当前登录用户
+     * @return 图片 VO 列表
+     */
+    List<PictureVO> searchPictureByColor(Long spaceId, String picColor, User loginUser);
+
+    /**
+     * 批量编辑图片
+     *
+     * @param pictureEditByBatchRequest
+     * @param loginUser
+     */
+    @Transactional(rollbackFor = Exception.class)
+    void editPictureByBatch(PictureEditByBatchRequest pictureEditByBatchRequest, User loginUser);
+
 }

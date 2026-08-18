@@ -10,23 +10,29 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
+import com.xiaokai.kimopic.manager.CosManager;
 import com.xiaokai.kimopic.mapper.SpaceMapper;
 import com.xiaokai.kimopic.model.dto.space.SpaceAddRequest;
 import com.xiaokai.kimopic.model.dto.space.SpaceQueryRequest;
+import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.Space;
 import com.xiaokai.kimopic.model.entity.User;
 
 import com.xiaokai.kimopic.model.enums.SpaceLevelEnum;
 import com.xiaokai.kimopic.model.vo.space.SpaceVO;
 import com.xiaokai.kimopic.model.vo.user.UserVO;
+import com.xiaokai.kimopic.service.PictureService;
 import com.xiaokai.kimopic.service.SpaceService;
 import com.xiaokai.kimopic.service.UserService;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,6 +46,7 @@ import java.util.stream.Collectors;
 * @createDate 2026-08-16 22:38:47
 */
 @Service
+@Slf4j
 public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
     implements SpaceService {
 
@@ -53,6 +60,15 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
 
     // 锁池
     private static final ConcurrentHashMap<Long, Object> LOCK_POOL = new ConcurrentHashMap<>();
+
+    // 图片管理（@Lazy 注入，避免与 PictureServiceImpl 形成循环依赖）
+    @Resource
+    @Lazy
+    private PictureService pictureService;
+
+    // COS 管理（异步清理空间下的图片文件）
+    @Resource
+    private CosManager cosManager;
 
     /**
      * 已废弃-创建空间-请改用加锁加事务版本
@@ -125,6 +141,94 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
                 LOCK_POOL.remove(userId);
             }
         }
+    }
+
+    /**
+     * 删除空间（级联删除空间下所有图片，并异步清理 COS 文件）
+     *
+     * @param spaceId   空间 id
+     * @param loginUser 当前登录用户
+     */
+    @Override
+    public void deleteSpace(long spaceId, User loginUser) {
+        ThrowUtils.throwIf(spaceId <= 0, ErrorCode.PARAMS_ERROR);
+        ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR);
+        // 判断是否存在
+        Space oldSpace = this.getById(spaceId);
+        ThrowUtils.throwIf(oldSpace == null, ErrorCode.NOT_FOUND_ERROR);
+        // 仅本人或管理员可删除
+        if (!oldSpace.getUserId().equals(loginUser.getId()) && !userService.isAdmin(loginUser)) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR);
+        }
+        // 查询空间下所有图片（用于级联删除与清理 COS 文件）
+        List<Picture> pictureList = pictureService.lambdaQuery()
+                .eq(Picture::getSpaceId, spaceId)
+                .list();
+        // 事务内：删除图片记录 + 删除空间记录
+        transactionTemplate.execute(status -> {
+            if (CollUtil.isNotEmpty(pictureList)) {
+                List<Long> pictureIdList = pictureList.stream()
+                        .map(Picture::getId)
+                        .collect(Collectors.toList());
+                boolean removePictures = pictureService.removeByIds(pictureIdList);
+                ThrowUtils.throwIf(!removePictures, ErrorCode.OPERATION_ERROR, "删除空间图片失败");
+            }
+            boolean result = this.removeById(spaceId);
+            ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "删除空间失败");
+            return true;
+        });
+        // 异步清理图片文件（原图/压缩图/缩略图）
+        pictureList.forEach(picture -> cosManager.deletePictureObjects(picture.getUrl()));
+    }
+
+    /**
+     * 为所有未创建私人空间的用户批量创建空间（兼容空间功能上线前的存量用户）
+     *
+     * @param loginUser 当前操作人（仅管理员）
+     * @return 统计结果：用户总数 / 未创建空间用户数 / 成功创建数
+     */
+    @Override
+    public Map<String, Long> batchCreateSpaceForAllUsers(User loginUser) {
+        ThrowUtils.throwIf(loginUser == null, ErrorCode.NO_AUTH_ERROR);
+        // 仅管理员可操作（接口层已校验，此处兜底）
+        if (!userService.isAdmin(loginUser)) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "仅管理员可操作");
+        }
+        // 查询所有用户与已创建空间的用户 id 集合
+        List<User> userList = userService.list();
+        Set<Long> hasSpaceUserIdSet = this.lambdaQuery()
+                .select(Space::getUserId)
+                .list()
+                .stream()
+                .map(Space::getUserId)
+                .collect(Collectors.toSet());
+        // 未创建空间的用户（差集）
+        List<User> needCreateUserList = userList.stream()
+                .filter(user -> !hasSpaceUserIdSet.contains(user.getId()))
+                .collect(Collectors.toList());
+        Map<String, Long> resultMap = new HashMap<>();
+        resultMap.put("totalUserCount", (long) userList.size());
+        resultMap.put("noSpaceUserCount", (long) needCreateUserList.size());
+        long createdCount = 0;
+        // 逐个创建空间（命名与注册流程保持一致），单个失败不中断整体
+        for (User user : needCreateUserList) {
+            SpaceAddRequest spaceAddRequest = new SpaceAddRequest();
+            String spaceName = StrUtil.isNotBlank(user.getUserAccount())
+                    ? user.getUserAccount() + "的空间"
+                    : "默认空间";
+            spaceAddRequest.setSpaceName(spaceName);
+            try {
+                long spaceId = this.createSpace(spaceAddRequest, user);
+                if (spaceId > 0) {
+                    createdCount++;
+                }
+            } catch (Exception e) {
+                // 并发下可能已被其他请求创建，跳过即可
+                log.error("为用户 {} 创建空间失败", user.getId(), e);
+            }
+        }
+        resultMap.put("createdCount", createdCount);
+        return resultMap;
     }
 
     /**

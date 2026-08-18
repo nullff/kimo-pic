@@ -89,6 +89,13 @@ public class Picture implements Serializable {
     private String picFormat;
 
     /**
+     * 图片主色调
+     */
+    @Schema(description = "图片主色调")
+    private String picColor;
+
+
+    /**
      * 创建用户 id
      */
     @Schema(description = "创建用户 id")
@@ -170,6 +177,7 @@ public class Picture implements Serializable {
         sb.append(", picHeight=").append(picHeight);
         sb.append(", picScale=").append(picScale);
         sb.append(", picFormat=").append(picFormat);
+        sb.append(", picColor=").append(picColor);
         sb.append(", userId=").append(userId);
         sb.append(", spaceId=").append(spaceId);
         sb.append(", createTime=").append(createTime);

@@ -45,10 +45,16 @@ public class UrlPictureUpload extends PictureUploadTemplate {
             // 4. 校验文件类型
             String contentType = response.header("Content-Type");
             if (StrUtil.isNotBlank(contentType)) {
+                // 去掉可能存在的 charset 等参数
+                String type = contentType.split(";")[0].trim().toLowerCase();
                 // 允许的图片类型
                 final List<String> ALLOW_CONTENT_TYPES = Arrays.asList("image/jpeg", "image/jpg", "image/png", "image/webp");
-                ThrowUtils.throwIf(!ALLOW_CONTENT_TYPES.contains(contentType.toLowerCase()),
-                        ErrorCode.PARAMS_ERROR, "文件类型错误");
+                if (!ALLOW_CONTENT_TYPES.contains(type)) {
+                    // 兼容存量数据：本项目 COS 上无扩展名对象返回 application/octet-stream（如早期批量抓取上传的图片），自有域名可信放行
+                    boolean isOwnCosUrl = fileUrl.startsWith(cosClientConfig.getHost());
+                    ThrowUtils.throwIf(!(isOwnCosUrl && "application/octet-stream".equals(type)),
+                            ErrorCode.PARAMS_ERROR, "文件类型错误");
+                }
             }
             // 5. 校验文件大小
             String contentLengthStr = response.header("Content-Length");

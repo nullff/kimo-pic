@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.io.Serializable;
 
+@Schema(description = "批量上传图片请求参数")
 @Data
 public class PictureUploadByBatchRequest implements Serializable {
 

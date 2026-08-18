@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.io.Serializable;
 
+@Schema(description = "空间编辑请求参数")
 @Data
 public class SpaceEditRequest implements Serializable {
 

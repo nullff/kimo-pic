@@ -13,13 +13,16 @@ import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
 import com.xiaokai.kimopic.manager.CosManager;
+import com.xiaokai.kimopic.manager.imagesearch.sub.ImageSearchApiFacade;
 import com.xiaokai.kimopic.model.dto.picture.*;
 import com.xiaokai.kimopic.model.entity.Picture;
+import com.xiaokai.kimopic.model.entity.Space;
 import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.enums.PictureReviewStatusEnum;
 import com.xiaokai.kimopic.model.vo.PictureTagCategory;
 import com.xiaokai.kimopic.model.vo.picture.PictureVO;
 import com.xiaokai.kimopic.service.PictureService;
+import com.xiaokai.kimopic.service.SpaceService;
 import com.xiaokai.kimopic.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -37,6 +40,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 @Tag(name = "图片管理", description = "图片上传、查询、编辑接口")
@@ -55,6 +59,8 @@ public class PictureController {
     private StringRedisTemplate stringRedisTemplate;
     @Resource
     private Cache<String, Object> caffeineCache;
+    @Resource
+    private SpaceService spaceService;
 
 
     /**
@@ -195,7 +201,22 @@ public class PictureController {
         User loginUser = userService.getLoginUser(request);
         // 普通用户只能查看已过审的数据
         if (!userService.isAdmin(loginUser)) {
-            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+            // 空间权限校验
+            Long spaceId = pictureQueryRequest.getSpaceId();
+            // 公开图库
+            if (spaceId == null) {
+                // 普通用户默认只能查看已过审的公开数据
+                pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+                pictureQueryRequest.setNullSpaceId(true);
+            } else {
+                // 私有空间
+                Space space = spaceService.getById(spaceId);
+                ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                if (!loginUser.getId().equals(space.getUserId())) {
+                    throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
+                }
+            }
+
         }
         // 查询数据库
         Page<Picture> picturePage = pictureService.page(new Page<>(current, size),
@@ -278,9 +299,24 @@ public class PictureController {
         User loginUser = userService.getLoginUser(request);
         // 限制爬虫
         ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
-        // 普通用户默认只能查看已过审的数据
+        // 普通用户只能查看已过审的数据
         if (!userService.isAdmin(loginUser)) {
-            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+            // 空间权限校验
+            Long spaceId = pictureQueryRequest.getSpaceId();
+            // 公开图库
+            if (spaceId == null) {
+                // 普通用户默认只能查看已过审的公开数据
+                pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+                pictureQueryRequest.setNullSpaceId(true);
+            } else {
+                // 私有空间
+                Space space = spaceService.getById(spaceId);
+                ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                if (!loginUser.getId().equals(space.getUserId())) {
+                    throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
+                }
+            }
+
         }
 
         // 构建缓存 key
@@ -328,9 +364,24 @@ public class PictureController {
         User loginUser = userService.getLoginUser(request);
         // 限制爬虫
         ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
-        // 普通用户默认只能查看已过审的数据
+        // 普通用户只能查看已过审的数据
         if (!userService.isAdmin(loginUser)) {
-            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+            // 空间权限校验
+            Long spaceId = pictureQueryRequest.getSpaceId();
+            // 公开图库
+            if (spaceId == null) {
+                // 普通用户默认只能查看已过审的公开数据
+                pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+                pictureQueryRequest.setNullSpaceId(true);
+            } else {
+                // 私有空间
+                Space space = spaceService.getById(spaceId);
+                ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                if (!loginUser.getId().equals(space.getUserId())) {
+                    throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
+                }
+            }
+
         }
 
         // 构建缓存 key
@@ -373,9 +424,24 @@ public class PictureController {
         User loginUser = userService.getLoginUser(request);
         // 限制爬虫
         ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
-        // 普通用户默认只能查看已过审的数据
+        // 普通用户只能查看已过审的数据
         if (!userService.isAdmin(loginUser)) {
-            pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+            // 空间权限校验
+            Long spaceId = pictureQueryRequest.getSpaceId();
+            // 公开图库
+            if (spaceId == null) {
+                // 普通用户默认只能查看已过审的公开数据
+                pictureQueryRequest.setReviewStatus(PictureReviewStatusEnum.PASS.getValue());
+                pictureQueryRequest.setNullSpaceId(true);
+            } else {
+                // 私有空间
+                Space space = spaceService.getById(spaceId);
+                ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                if (!loginUser.getId().equals(space.getUserId())) {
+                    throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
+                }
+            }
+
         }
 
         // 构建缓存 key
@@ -417,5 +483,71 @@ public class PictureController {
         // 返回结果
         return ResultUtils.success(pictureVOPage);
     }
+
+    /**
+     * 刷新图片列表缓存（仅管理员可用）
+     */
+    @Operation(summary = "刷新图片列表缓存（仅管理员）", description = "清除 Caffeine 与 Redis 中 kimo:listPictureVOByPage:* 缓存，下次访问时重新生成")
+    @PostMapping("/list/page/vo/cache/refresh")
+    @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
+    public BaseResponse<Map<String, Long>> refreshPictureListCache() {
+        log.info("刷新图片列表缓存，清除 Caffeine 与 Redis 中 kimo:listPictureVOByPage:* 缓存");
+        Map<String, Long> resultMap = pictureService.refreshPictureListCache();
+        return ResultUtils.success(resultMap);
+    }
+
+    /**
+     * 修复图片主色调（仅管理员可用）
+     */
+    @Operation(summary = "修复图片主色调（仅管理员）", description = "对 picColor 为空的图片重新上传更新，补充主色调信息")
+    @PostMapping("/repair/picColor")
+    @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
+    public BaseResponse<Map<String, Long>> repairPictureColor(@Parameter(hidden = true) HttpServletRequest request) {
+        User loginUser = userService.getLoginUser(request);
+        Map<String, Long> resultMap = pictureService.repairEmptyPicColor(loginUser);
+        return ResultUtils.success(resultMap);
+    }
+
+
+    /**
+     * 以图搜图
+     */
+    @PostMapping("/search/picture")
+    @Operation(summary = "以图搜图", description = "返回相似图片列表")
+    public BaseResponse<List<ImageSearchResult>> searchPictureByPicture(@RequestBody SearchPictureByPictureRequest searchPictureByPictureRequest) {
+        ThrowUtils.throwIf(searchPictureByPictureRequest == null, ErrorCode.PARAMS_ERROR);
+        Long pictureId = searchPictureByPictureRequest.getPictureId();
+        ThrowUtils.throwIf(pictureId == null || pictureId <= 0, ErrorCode.PARAMS_ERROR);
+        Picture oldPicture = pictureService.getById(pictureId);
+        ThrowUtils.throwIf(oldPicture == null, ErrorCode.NOT_FOUND_ERROR);
+        List<ImageSearchResult> resultList = ImageSearchApiFacade.searchImage(oldPicture.getUrl());
+        return ResultUtils.success(resultList);
+    }
+
+    /**
+     * 根据颜色搜索图片
+     */
+    @PostMapping("/search/color")
+    @Operation(summary = "根据颜色搜索图片", description = "返回相似图片列表")
+    public BaseResponse<List<PictureVO>> searchPictureByColor(@RequestBody SearchPictureByColorRequest searchPictureByColorRequest, HttpServletRequest request) {
+        ThrowUtils.throwIf(searchPictureByColorRequest == null, ErrorCode.PARAMS_ERROR);
+        String picColor = searchPictureByColorRequest.getPicColor();
+        Long spaceId = searchPictureByColorRequest.getSpaceId();
+        User loginUser = userService.getLoginUser(request);
+        List<PictureVO> result = pictureService.searchPictureByColor(spaceId, picColor, loginUser);
+        return ResultUtils.success(result);
+    }
+
+
+    @Operation(summary = "批量编辑图片", description = "批量编辑图片信息")
+    @PostMapping("/edit/batch")
+    public BaseResponse<Boolean> editPictureByBatch(@RequestBody PictureEditByBatchRequest pictureEditByBatchRequest, HttpServletRequest request) {
+        ThrowUtils.throwIf(pictureEditByBatchRequest == null, ErrorCode.PARAMS_ERROR);
+        User loginUser = userService.getLoginUser(request);
+        pictureService.editPictureByBatch(pictureEditByBatchRequest, loginUser);
+        return ResultUtils.success(true);
+    }
+
+
 
 }

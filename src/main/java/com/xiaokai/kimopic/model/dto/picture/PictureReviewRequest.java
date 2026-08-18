@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.io.Serializable;
 
+@Schema(description = "图片审核请求参数")
 @Data
 public class PictureReviewRequest implements Serializable {
 

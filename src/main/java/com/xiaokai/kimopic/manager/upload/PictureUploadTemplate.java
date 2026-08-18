@@ -5,6 +5,7 @@ import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.NumberUtil;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import com.qcloud.cos.model.PutObjectResult;
 import com.qcloud.cos.model.ciModel.persistence.CIObject;
 import com.qcloud.cos.model.ciModel.persistence.ImageInfo;
@@ -44,8 +45,11 @@ public abstract class PictureUploadTemplate {
         // 2. 图片上传地址
         String uuid = RandomUtil.randomString(16);
         String originFilename = getOriginFilename(inputSource);
-        String uploadFilename = String.format("%s_%s.%s", DateUtil.formatDate(new Date()), uuid,
-                FileUtil.getSuffix(originFilename));
+        String suffix = FileUtil.getSuffix(originFilename);
+        // 兼容无扩展名源文件（如文件名以 . 结尾的存量图片），避免生成无扩展名的上传 key，保证 CI 压缩/缩略图 key 正常
+        String uploadFilename = StrUtil.isBlank(suffix)
+                ? String.format("%s_%s", DateUtil.formatDate(new Date()), uuid)
+                : String.format("%s_%s.%s", DateUtil.formatDate(new Date()), uuid, suffix);
         String uploadPath = String.format("/%s/%s", uploadPathPrefix, uploadFilename);
 
         File file = null;
@@ -61,19 +65,34 @@ public abstract class PictureUploadTemplate {
             ProcessResults processResults = putObjectResult.getCiUploadResult().getProcessResults();
             List<CIObject> objectList = processResults.getObjectList();
             if (CollUtil.isNotEmpty(objectList)){
-                CIObject compressedCiObject = objectList.get(0);
-                // 默认使用压缩图
-                CIObject thumbnailCiObject = compressedCiObject;
-
-                // 如果有缩略图，则使用缩略图
-                if (objectList.size() > 1) {
-                    thumbnailCiObject = objectList.get(1);
+                // 依据 key 命名约定识别压缩主图与缩略图（不依赖 CI 返回顺序，兼容 webp 原图场景）
+                CIObject compressedCiObject = null;
+                CIObject thumbnailCiObject = null;
+                for (CIObject ciObject : objectList) {
+                    String objectKey = ciObject.getKey();
+                    if (StrUtil.isNotBlank(objectKey) && objectKey.contains("_thumbnail.")) {
+                        thumbnailCiObject = ciObject;
+                    } else {
+                        compressedCiObject = ciObject;
+                    }
                 }
-
-                // 压缩图生成成功，删除原图节省空间
-                deleteOriginFile(uploadPath);
-                // 封装压缩图返回结果
-                return buildResult(originFilename, compressedCiObject,thumbnailCiObject);
+                // 有独立压缩主图：删除原图节省空间（压缩 key 与源 key 相同表示原地覆盖，不能删除，否则图片 404）
+                if (compressedCiObject != null) {
+                    String compressedKey = StrUtil.removePrefix(compressedCiObject.getKey(), "/");
+                    String originKey = StrUtil.removePrefix(uploadPath, "/");
+                    if (!compressedKey.equals(originKey)) {
+                        deleteOriginFile(uploadPath);
+                    }
+                    // 封装压缩图返回结果（无缩略图时缩略图指向主图）
+                    return buildResult(originFilename, compressedCiObject,
+                            thumbnailCiObject != null ? thumbnailCiObject : compressedCiObject, imageInfo);
+                }
+                // 无独立压缩主图（webp 原图本身已是压缩格式）：主图使用原图，缩略图单独返回
+                if (thumbnailCiObject != null) {
+                    UploadPictureResult uploadPictureResult = buildResult(originFilename, file, uploadPath, imageInfo);
+                    uploadPictureResult.setThumbnailUrl(cosClientConfig.getHost() + "/" + thumbnailCiObject.getKey());
+                    return uploadPictureResult;
+                }
             }
 
             // 5. 封装原图返回结果
@@ -129,11 +148,12 @@ public abstract class PictureUploadTemplate {
         uploadPictureResult.setPicScale(picScale);
         uploadPictureResult.setPicFormat(imageInfo.getFormat());
         uploadPictureResult.setPicSize(FileUtil.size(file));
+        uploadPictureResult.setPicColor(imageInfo.getAve());
         uploadPictureResult.setUrl(cosClientConfig.getHost() + "/" + uploadPath);
         return uploadPictureResult;
     }
 
-    private UploadPictureResult buildResult(String originFilename, CIObject compressedCiObject, CIObject thumbnailCiObject) {
+    private UploadPictureResult buildResult(String originFilename, CIObject compressedCiObject, CIObject thumbnailCiObject, ImageInfo imageInfo) {
         UploadPictureResult uploadPictureResult = new UploadPictureResult();
         int picWidth = compressedCiObject.getWidth();
         int picHeight = compressedCiObject.getHeight();
@@ -144,6 +164,8 @@ public abstract class PictureUploadTemplate {
         uploadPictureResult.setPicScale(picScale);
         uploadPictureResult.setPicFormat(compressedCiObject.getFormat());
         uploadPictureResult.setPicSize(compressedCiObject.getSize().longValue());
+        // 设置图片主色调（CI 返回的平均色调，如 0x5a5a5a）
+        uploadPictureResult.setPicColor(imageInfo.getAve());
         // 设置图片压缩后的地址
         uploadPictureResult.setUrl(cosClientConfig.getHost() + "/" + compressedCiObject.getKey());
         // 设置图片缩略图地址

@@ -10,6 +10,7 @@ import java.io.Serializable;
 import java.util.Date;
 
 @Data
+@Schema(description = "空间视图对象")
 public class SpaceVO implements Serializable {
     /**
      * id

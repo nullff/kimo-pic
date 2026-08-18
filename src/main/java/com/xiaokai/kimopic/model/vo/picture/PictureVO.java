@@ -89,6 +89,12 @@ public class PictureVO implements Serializable {
     private String picFormat;
 
     /**
+     * 图片主色调
+     */
+    @Schema(description = "图片主色调")
+    private String picColor;
+
+    /**
      * 用户 id
      */
     @Schema(description = "创建用户 id")
