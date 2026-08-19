@@ -3,6 +3,7 @@ package com.xiaokai.kimopic.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.IService;
+import com.xiaokai.kimopic.api.aliyunai.model.CreateOutPaintingTaskResponse;
 import com.xiaokai.kimopic.model.dto.picture.*;
 import com.xiaokai.kimopic.model.entity.Picture;
 import com.xiaokai.kimopic.model.entity.User;
@@ -146,4 +147,5 @@ public interface PictureService extends IService<Picture> {
     @Transactional(rollbackFor = Exception.class)
     void editPictureByBatch(PictureEditByBatchRequest pictureEditByBatchRequest, User loginUser);
 
+    CreateOutPaintingTaskResponse createPictureOutPaintingTask(CreatePictureOutPaintingTaskRequest createPictureOutPaintingTaskRequest, User loginUser);
 }

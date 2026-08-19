@@ -1,6 +1,7 @@
 package com.xiaokai.kimopic.service.impl;
 
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
@@ -9,6 +10,9 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.xiaokai.kimopic.api.aliyunai.api.AliYunAiApi;
+import com.xiaokai.kimopic.api.aliyunai.model.CreateOutPaintingTaskRequest;
+import com.xiaokai.kimopic.api.aliyunai.model.CreateOutPaintingTaskResponse;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
@@ -99,6 +103,10 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
     // 线程池
     @Resource
     private ThreadPoolExecutor customExecutor;
+
+    // 阿里云AI
+    @Resource
+    private AliYunAiApi aliYunAiApi;
 
     // 图片分页列表缓存 key 前缀（需与 PictureController 多级缓存接口的 key 保持一致）
     private static final String LIST_CACHE_KEY_PREFIX = "kimo:listPictureVOByPage:";
@@ -1019,6 +1027,59 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
             log.error("名称解析错误", e);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "名称解析错误");
         }
+    }
+
+
+    /**
+     * 创建图片AI扩图任务
+     *
+     * @param createPictureOutPaintingTaskRequest 创建图片扩图任务请求
+     * @param loginUser 登录用户
+     * @return 创建图片扩图任务响应
+     */
+    @Override
+    public CreateOutPaintingTaskResponse createPictureOutPaintingTask(CreatePictureOutPaintingTaskRequest createPictureOutPaintingTaskRequest, User loginUser) {
+        // 获取图片信息
+        Long pictureId = createPictureOutPaintingTaskRequest.getPictureId();
+        Picture picture = Optional.ofNullable(this.getById(pictureId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND_ERROR));
+        // 权限校验
+        checkPictureAuth(loginUser, picture);
+        // 校验扩图参数：必须指定至少一个方向的扩展（offset > 0 或 scale > 1.0），否则阿里云会拒绝任务
+        CreateOutPaintingTaskRequest.Parameters parameters = createPictureOutPaintingTaskRequest.getParameters();
+        boolean hasPixelExtension = parameters != null
+                && (isPositive(parameters.getTopOffset())
+                || isPositive(parameters.getBottomOffset())
+                || isPositive(parameters.getLeftOffset())
+                || isPositive(parameters.getRightOffset())
+                || isGreaterThanOne(parameters.getXScale())
+                || isGreaterThanOne(parameters.getYScale()));
+        if (!hasPixelExtension) {
+            throw new BusinessException(ErrorCode.PARAMS_ERROR, "扩图参数不能为空，至少需要在一个方向上扩展像素（offset > 0 或 scale > 1）");
+        }
+
+        // 构造请求参数
+        CreateOutPaintingTaskRequest taskRequest = new CreateOutPaintingTaskRequest();
+        CreateOutPaintingTaskRequest.Input input = new CreateOutPaintingTaskRequest.Input();
+        input.setImageUrl(picture.getUrl());
+        taskRequest.setInput(input);
+        BeanUtil.copyProperties(createPictureOutPaintingTaskRequest, taskRequest);
+        // 创建任务
+        return aliYunAiApi.createOutPaintingTask(taskRequest);
+    }
+
+    /**
+     * 判断参数是否为正数
+     */
+    private boolean isPositive(Integer value) {
+        return value != null && value > 0;
+    }
+
+    /**
+     * 判断参数是否大于 1
+     */
+    private boolean isGreaterThanOne(Float value) {
+        return value != null && value > 1.0f;
     }
 
 

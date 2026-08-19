@@ -1,6 +1,6 @@
 # Kimo Pic
 
-基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、用户空间、图片上传（文件 / URL）、图片编辑与审核、按颜色 / 以图搜图检索、多条件分页查询，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩、生成缩略图并提取主色调。
+基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、用户空间、图片上传（文件 / URL）、图片编辑与审核、按颜色 / 以图搜图检索、多条件分页查询、空间统计分析、AI 智能扩图，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩、生成缩略图并提取主色调。
 
 ## 功能特性
 
@@ -9,6 +9,8 @@
 - **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新，支持指定空间 spaceId，上传目录按空间划分）、编辑、删除、分页查询（实体与 VO 两套接口，支持按空间 id 过滤、仅查公共空间）、标签与分类、批量编辑（分类 / 标签 / 重命名，线程池异步分批更新）、Bing 壁纸批量抓取（优先使用原图地址）
 - **图片处理**：上传时通过腾讯云数据万象自动压缩为 webp 格式并生成 128×128 缩略图，压缩成功后自动删除原图节省存储空间；提取图片主色调 picColor 并落库，管理员可一键修复 picColor 为空的历史图片（复用上传流程重新上传并同步空间配额）
 - **图片检索**：按主色调颜色搜索图片（颜色相似度计算）、以图搜图（基于 Bing 图片搜索，传入图片 URL 返回相似图片列表）
+- **AI 扩图**：接入阿里云百炼（DashScope）图像外扩能力，支持按像素扩展（top/bottom/left/right offset）与按比例扩展（x/y scale），提供创建任务与查询任务接口；提交前校验扩图参数（至少一个方向扩展量 > 0），扩图请求发送字段（`x_scale`）与前端接收字段（`xScale`）通过注解分离
+- **空间分析**：提供空间使用状态（用量 / 配额）、分类统计、标签统计、大小分布、用户上传行为、空间排名六类分析接口，排名分析仅管理员可用，其余接口按空间归属校验权限（复用 `checkSpaceAuth`）
 - **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
 - **缓存机制**：Caffeine 本地缓存 + Redis 多级缓存分页查询，两级缓存均采用 5~10 分钟随机过期时间防止雪崩；已废弃的单级缓存接口（Redis / Caffeine）保留兼容；提供管理员手动刷新接口（清除 Caffeine 与 Redis 中的分页列表缓存，下次访问时重新生成）
 - **会话管理**：基于 Spring Session + Redis 的分布式会话，登录状态可跨实例共享，Session 默认超时 120 分钟
@@ -23,6 +25,7 @@
 - **ORM**: MyBatis-Plus 3.5.17（含 mybatis-plus-jsqlparser 分页插件）
 - **数据库**: MySQL 8.0
 - **对象存储**: 腾讯云 COS SDK 5.6.227
+- **AI 服务**: 阿里云百炼 DashScope（图像外扩 image-out-painting）
 - **缓存**: Redis（Spring Data Redis、Spring Session Data Redis）、Caffeine 3.2.4
 - **HTML 解析**: jsoup 1.23.1（Bing 图片抓取）
 - **接口文档**: Knife4j 4.6.0 + springdoc-openapi 2.8.9
@@ -38,6 +41,7 @@
 - MySQL 8.0
 - Redis 6+（登录会话与缓存功能依赖，未启动会影响登录和缓存接口）
 - 腾讯云 COS 存储桶（用于图片存储）
+- 阿里云百炼 API Key（AI 扩图功能依赖，通过环境变量 `ALIYUN_AI_API_KEY` 注入）
 
 ### 启动步骤
 
@@ -100,18 +104,19 @@ kimo-pic
 ├── src/main/java/com/xiaokai/kimopic
 │   ├── annotation                      # 鉴权注解（AuthCheck）
 │   ├── aop                             # 鉴权拦截器（AuthInterceptor）
+│   ├── api                             # 第三方能力接入（aliyunai：阿里云百炼 AI 扩图）
 │   ├── common                          # 通用返回封装（BaseResponse、ResultUtils、分页请求等）
 │   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件、Session、缓存）
 │   ├── constant                        # 常量（用户角色等）
-│   ├── controller                      # 控制器（User / Picture / Space / File / Health）
+│   ├── controller                      # 控制器（User / Picture / Space / SpaceAnalyze / File / Health）
 │   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
 │   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现）
 │   ├── mapper                          # MyBatis-Plus Mapper 接口
 │   ├── model                           # 实体、DTO、枚举、VO
-│   │   ├── dto                         # 请求参数（user / picture / space / file）
+│   │   ├── dto                         # 请求参数（user / picture / space / analyze / file）
 │   │   ├── entity                      # 数据库实体（User、Picture、Space）
 │   │   ├── enums                       # 枚举（审核状态、用户角色、空间级别）
-│   │   └── vo                          # 视图对象（含用户信息、空间信息）
+│   │   └── vo                          # 视图对象（含用户信息、空间信息、分析结果）
 │   ├── service                         # 业务逻辑层（含实现）
 │   └── KimoPicApplication.java
 └── src/main/resources
@@ -136,6 +141,7 @@ kimo-pic
 | `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
 | `cos.client.region` | COS 地域 |
 | `cos.client.bucket` | COS 存储桶 |
+| `aliYunAi.apiKey` | 阿里云百炼 API Key（AI 扩图依赖，通过环境变量 `ALIYUN_AI_API_KEY` 注入，勿明文提交） |
 | `mybatis-plus.configuration.map-underscore-to-camel-case` | 下划线转驼峰，当前为 `false` |
 | `mybatis-plus.global-config.db-config.logic-delete-field` | 逻辑删除字段，当前为 `isDelete` |
 
