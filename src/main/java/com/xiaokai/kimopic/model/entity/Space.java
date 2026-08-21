@@ -68,6 +68,13 @@ public class Space implements Serializable {
     private Long userId;
 
     /**
+     * 空间类型：0-私有 1-团队
+     */
+    @Schema(description = "空间类型：0-私有 1-团队")
+    private Integer spaceType;
+
+
+    /**
      * 创建时间
      */
     @Schema(description = "创建时间")
@@ -109,6 +116,7 @@ public class Space implements Serializable {
         sb.append(", totalSize=").append(totalSize);
         sb.append(", totalCount=").append(totalCount);
         sb.append(", userId=").append(userId);
+        sb.append(", spaceType=").append(spaceType);
         sb.append(", createTime=").append(createTime);
         sb.append(", editTime=").append(editTime);
         sb.append(", updateTime=").append(updateTime);

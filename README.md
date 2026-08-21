@@ -1,11 +1,13 @@
 # Kimo Pic
 
-基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、用户空间、图片上传（文件 / URL）、图片编辑与审核、按颜色 / 以图搜图检索、多条件分页查询、空间统计分析、AI 智能扩图，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩、生成缩略图并提取主色调。
+基于 Spring Boot 3 的图片社区后端服务，支持用户注册登录、用户空间（私有 / 团队协作）、图片上传（文件 / URL）、图片编辑与审核、按颜色 / 以图搜图检索、多条件分页查询、空间统计分析、AI 智能扩图，图片文件存储于腾讯云 COS 对象存储，上传时自动压缩、生成缩略图并提取主色调。
 
 ## 功能特性
 
 - **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
-- **空间模块**：注册成功后自动创建个人空间，每个用户一个私有空间（数据库唯一约束 + 用户级锁池 + 事务保证唯一），支持创建（未指定名称/级别时使用默认值，非管理员仅可建普通版）、删除、编辑（本人）、更新（管理员）、单查与分页（实体 / VO 两套接口，普通用户仅能查看自己的空间），管理员可一键为未创建私人空间的历史用户批量创建（兼容老用户）
+- **空间模块**：注册成功后自动创建个人空间，每个用户一个私有空间（数据库唯一约束 + 用户级锁池 + 事务保证唯一），支持创建（未指定名称/级别/类型时使用默认值，非管理员仅可建普通版）、删除、编辑（本人）、更新（管理员）、单查与分页（实体 / VO 两套接口，普通用户仅能查看自己的空间），管理员可一键为未创建私人空间的历史用户批量创建（兼容老用户）
+- **团队协作**：空间分私有（0）与团队（1）两种类型，非管理员每类空间仅可创建一个（管理员不限）；团队空间创建者自动成为管理员成员，支持成员管理（添加 / 移除 / 查询 / 编辑角色、我的团队空间列表），成员角色分浏览者 viewer / 编辑者 editor / 管理员 admin
+- **权限认证**：基于 Sa-Token 双账号体系（用户会话 + 空间会话）实现空间级细粒度权限控制，角色与权限由 `biz/spaceUserAuthConfig.json` 配置驱动（成员管理、图片查看 / 上传 / 编辑 / 删除），Token 持久化到 Redis
 - **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新，支持指定空间 spaceId，上传目录按空间划分）、编辑、删除、分页查询（实体与 VO 两套接口，支持按空间 id 过滤、仅查公共空间）、标签与分类、批量编辑（分类 / 标签 / 重命名，线程池异步分批更新）、Bing 壁纸批量抓取（优先使用原图地址）
 - **图片处理**：上传时通过腾讯云数据万象自动压缩为 webp 格式并生成 128×128 缩略图，压缩成功后自动删除原图节省存储空间；提取图片主色调 picColor 并落库，管理员可一键修复 picColor 为空的历史图片（复用上传流程重新上传并同步空间配额）
 - **图片检索**：按主色调颜色搜索图片（颜色相似度计算）、以图搜图（基于 Bing 图片搜索，传入图片 URL 返回相似图片列表）
@@ -26,6 +28,7 @@
 - **数据库**: MySQL 8.0
 - **对象存储**: 腾讯云 COS SDK 5.6.227
 - **AI 服务**: 阿里云百炼 DashScope（图像外扩 image-out-painting）
+- **权限认证**: Sa-Token 1.46.0（spring-boot3-starter + Redis 持久化，双账号体系）
 - **缓存**: Redis（Spring Data Redis、Spring Session Data Redis）、Caffeine 3.2.4
 - **HTML 解析**: jsoup 1.23.1（Bing 图片抓取）
 - **接口文档**: Knife4j 4.6.0 + springdoc-openapi 2.8.9
@@ -51,7 +54,7 @@
    mysql -uroot -p < sql/create_table.sql
    ```
 
-   脚本会创建 `user`（用户）、`picture`（图片，含审核字段、缩略图地址 `thumbnailUrl` 与空间关联 `spaceId`）、`space`（空间，含 `userId` 唯一约束）三张表及对应索引。
+   脚本会创建 `user`（用户）、`picture`（图片，含审核字段、缩略图地址 `thumbnailUrl` 与空间关联 `spaceId`）、`space`（空间，含 `userId` 唯一约束与 `spaceType` 空间类型）、`space_user`（空间成员，含 `spaceId + userId` 唯一约束与 `spaceRole` 角色）四张表及对应索引。
 
 2. 修改 `src/main/resources/application.yaml` 中的数据库连接配置：
 
@@ -108,19 +111,20 @@ kimo-pic
 │   ├── common                          # 通用返回封装（BaseResponse、ResultUtils、分页请求等）
 │   ├── config                          # 配置类（CORS、COS、JSON、MyBatis-Plus 分页插件、Session、缓存）
 │   ├── constant                        # 常量（用户角色等）
-│   ├── controller                      # 控制器（User / Picture / Space / SpaceAnalyze / File / Health）
+│   ├── controller                      # 控制器（User / Picture / Space / SpaceAnalyze / SpaceUser / File / Health）
 │   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
-│   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现）
+│   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现、auth 空间权限）
 │   ├── mapper                          # MyBatis-Plus Mapper 接口
 │   ├── model                           # 实体、DTO、枚举、VO
-│   │   ├── dto                         # 请求参数（user / picture / space / analyze / file）
-│   │   ├── entity                      # 数据库实体（User、Picture、Space）
-│   │   ├── enums                       # 枚举（审核状态、用户角色、空间级别）
-│   │   └── vo                          # 视图对象（含用户信息、空间信息、分析结果）
+│   │   ├── dto                         # 请求参数（user / picture / space / analyze / spaceuser / file）
+│   │   ├── entity                      # 数据库实体（User、Picture、Space、SpaceUser）
+│   │   ├── enums                       # 枚举（审核状态、用户角色、空间级别、空间类型、空间角色）
+│   │   └── vo                          # 视图对象（含用户信息、空间信息、分析结果、空间成员）
 │   ├── service                         # 业务逻辑层（含实现）
 │   └── KimoPicApplication.java
 └── src/main/resources
     ├── mapper                          # MyBatis XML 映射文件
+    ├── biz                             # 业务配置（spaceUserAuthConfig.json 空间角色权限）
     ├── application.yaml                # 应用配置
     └── logback-spring.xml              # 日志配置
 ```
@@ -142,6 +146,12 @@ kimo-pic
 | `cos.client.region` | COS 地域 |
 | `cos.client.bucket` | COS 存储桶 |
 | `aliYunAi.apiKey` | 阿里云百炼 API Key（AI 扩图依赖，通过环境变量 `ALIYUN_AI_API_KEY` 注入，勿明文提交） |
+| `sa-token.token-name` | Token 名称（同时也是 cookie 名称），默认 `satoken` |
+| `sa-token.timeout` | Token 有效期（秒），默认 `2592000`（30 天），`-1` 永久有效 |
+| `sa-token.active-timeout` | Token 最低活跃频率（秒），默认 `-1` 不限制 |
+| `sa-token.is-concurrent` | 是否允许同一账号多地同时登录，默认 `true` |
+| `sa-token.is-share` | 多端登录是否共用一个 token，默认 `false` |
+| `sa-token.token-style` | Token 风格，默认 `uuid` |
 | `mybatis-plus.configuration.map-underscore-to-camel-case` | 下划线转驼峰，当前为 `false` |
 | `mybatis-plus.global-config.db-config.logic-delete-field` | 逻辑删除字段，当前为 `isDelete` |
 

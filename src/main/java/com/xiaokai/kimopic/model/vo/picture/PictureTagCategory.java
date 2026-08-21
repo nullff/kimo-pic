@@ -1,4 +1,4 @@
-package com.xiaokai.kimopic.model.vo;
+package com.xiaokai.kimopic.model.vo.picture;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
