@@ -8,7 +8,7 @@ spring:
     username: root
     password: abc123
 
-  # redis（Spring Boot 3 配置前缀为 spring.data.redis）
+  # Redis（Spring Boot 3 配置前缀为 spring.data.redis）
   data:
     redis:
       host: localhost
@@ -21,7 +21,6 @@ spring:
       namespace: spring:session    # 默认 spring:session，可自定义
       flush-mode: on_save          # on_save 或 immediate（默认 on_save）
       save-mode: on_set_attribute  # on_set_attribute / on_get_attribute / always
-
 
   # 文件上传体积
   servlet:
@@ -66,6 +65,7 @@ mybatis-plus:
       logic-delete-field: isDelete
       logic-delete-value: 1
       logic-not-delete-value: 0
+    enable-sql-runner: true
 
 # 腾讯云cos
 cos:
@@ -97,3 +97,5 @@ sa-token:
   token-style: uuid
   # 是否输出操作日志
   is-log: true
+
+

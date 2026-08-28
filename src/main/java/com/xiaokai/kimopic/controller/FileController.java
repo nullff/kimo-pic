@@ -11,7 +11,7 @@ import com.xiaokai.kimopic.common.ResultUtils;
 import com.xiaokai.kimopic.constant.UserConstant;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
-import com.xiaokai.kimopic.manager.CosManager;
+import com.xiaokai.kimopic.manager.file.CosManager;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;

@@ -1,0 +1,265 @@
+### =====================================================
+### SpaceUserController 接口测试（空间成员管理）
+### 前置条件：先运行 _setup.http（登录 5 个账号、创建团队空间与成员）
+###
+### 账号说明：
+###   admin     = kimoju（管理员）
+###   commonUser = kimo_test_20260811（普通用户，团队空间创建人，自动成为 admin 成员）
+###   editor    = kimo_editor_20260827（团队协作者）
+###   viewer    = kimo_viewer_20260827（团队只读者）
+###   outsider  = kimo_outsider_20260827（非团队成员）
+###   kimo01    = 存量普通用户（id={{addUserId}}），用于成员的增删改动态测试
+###
+### 权限模型（StpInterfaceImpl）：
+###   add/get/list：请求体含 spaceId → 按空间鉴权（私有空间仅本人/admin；团队空间按成员角色）
+###   edit/delete：请求体含成员记录 id（spaceUserId）→ 按"当前用户在该空间的成员角色"鉴权
+###   ⚠️ 已知缺陷：spaceUserId 分支未兜底管理员（StpInterfaceImpl 代码注释已承认），
+###      管理员（非团队成员）通过成员 id 操作时会 40101 无权限，测试用例按当前代码行为标注
+###
+### 错误码：0 成功 / 40000 参数错误 / 40100 未登录 / 40101 无权限 / 40400 不存在
+### 注意：私有空间业务上不涉及成员管理（无 space_user 记录），故不提供私有空间成员用例
+### =====================================================
+
+### ============ 一、查询我加入的团队空间列表（无需空间权限） ============
+
+### 1.1 查询我加入的团队空间-创建人 kimo_test（预期成功，返回创建人 admin 成员记录）
+POST {{baseUrl}}/spaceUser/list/my
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+### 1.2 查询我加入的团队空间-管理员 kimoju（预期成功，返回空列表）
+POST {{baseUrl}}/spaceUser/list/my
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+### 1.3 查询我加入的团队空间-非成员 outsider（预期成功，返回空列表）
+POST {{baseUrl}}/spaceUser/list/my
+Content-Type: application/json
+Cookie: {{outsiderCookie}}
+
+### 1.4 查询我加入的团队空间-未登录（预期失败：40100 未登录）
+POST {{baseUrl}}/spaceUser/list/my
+Content-Type: application/json
+
+### ============ 二、添加成员（SPACE_USER_MANAGE） ============
+
+### 2.1 创建人 kimo_test 添加 kimo01 为成员（spaceRole=viewer）（预期成功）→ 提取 kimo01SpaceUserId
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{addUserId}}",
+  "spaceRole": "viewer"
+}
+
+> {%
+    client.global.set("kimo01SpaceUserId", response.body.data);
+%}
+
+### 2.2 创建人重复添加同一成员（预期失败：40000 空间用户已存在）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{addUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 2.3 管理员添加成员（预期失败：40101 无权限；管理员非团队成员，团队空间按成员角色鉴权）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{outsiderUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 2.4 协作者 editor 添加成员（预期失败：40101 无权限，editor 无成员管理权限）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{outsiderUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 2.5 只读者 viewer 添加成员（预期失败：40101 无权限）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{viewerCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{outsiderUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 2.6 非成员 outsider 添加成员（预期失败：40101 无权限，非团队成员）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{outsiderCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{outsiderUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 2.7 未登录添加成员（预期失败：40100 未登录）
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{outsiderUserId}}",
+  "spaceRole": "viewer"
+}
+
+### ============ 三、查询成员信息（SPACE_USER_MANAGE） ============
+
+### 3.1 创建人查询协作者成员信息（预期成功）
+POST {{baseUrl}}/spaceUser/get
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{editorUserId}}"
+}
+
+### 3.2 管理员查询成员信息（预期失败：40101 无权限；管理员非团队成员）
+POST {{baseUrl}}/spaceUser/get
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{editorUserId}}"
+}
+
+### 3.3 协作者 editor 查询成员信息（预期失败：40101 无权限，editor 无成员管理权限）
+POST {{baseUrl}}/spaceUser/get
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{editorUserId}}"
+}
+
+### ============ 四、查询成员列表（SPACE_USER_MANAGE） ============
+
+### 4.1 创建人查询团队成员列表（预期成功，返回创建人/editor/viewer/kimo01 全部成员）
+POST {{baseUrl}}/spaceUser/list
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}"
+}
+
+### 4.2 协作者 editor 查询成员列表（预期失败：40101 无权限）
+POST {{baseUrl}}/spaceUser/list
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}"
+}
+
+### ============ 五、编辑成员角色（SPACE_USER_MANAGE） ============
+
+### 5.1 创建人将 kimo01 角色改为 editor（预期成功）
+POST {{baseUrl}}/spaceUser/edit
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}",
+  "spaceRole": "editor"
+}
+
+### 5.2 创建人将 kimo01 角色改回 viewer（预期成功，保持团队状态不被后续用例影响）
+POST {{baseUrl}}/spaceUser/edit
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}",
+  "spaceRole": "viewer"
+}
+
+### 5.3 管理员编辑成员角色（预期失败：40101 无权限；spaceUserId 分支未兜底管理员的已知缺陷）
+POST {{baseUrl}}/spaceUser/edit
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}",
+  "spaceRole": "editor"
+}
+
+### 5.4 只读者 viewer 编辑成员角色（预期失败：40101 无权限）
+POST {{baseUrl}}/spaceUser/edit
+Content-Type: application/json
+Cookie: {{viewerCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}",
+  "spaceRole": "editor"
+}
+
+### ============ 六、移除成员（SPACE_USER_MANAGE） ============
+
+### 6.1 创建人移除 kimo01 成员（预期成功，清理 2.1 添加的测试成员）
+POST {{baseUrl}}/spaceUser/delete
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}"
+}
+
+### 6.2 创建人再次移除已删除的成员（预期失败：40400 空间用户不存在）
+POST {{baseUrl}}/spaceUser/delete
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{kimo01SpaceUserId}}"
+}
+
+### 6.3 管理员移除成员（预期失败：40101 无权限；spaceUserId 分支未兜底管理员的已知缺陷）
+POST {{baseUrl}}/spaceUser/delete
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{editorSpaceUserId}}"
+}
+
+### 6.4 协作者 editor 移除成员（预期失败：40101 无权限）
+POST {{baseUrl}}/spaceUser/delete
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "id": "{{editorSpaceUserId}}"
+}
+
+### 6.5 非成员 outsider 移除成员（预期失败：40101 无权限）
+POST {{baseUrl}}/spaceUser/delete
+Content-Type: application/json
+Cookie: {{outsiderCookie}}
+
+{
+  "id": "{{editorSpaceUserId}}"
+}

@@ -7,6 +7,8 @@ import com.xiaokai.kimopic.common.ResultUtils;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
+import com.xiaokai.kimopic.manager.auth.annotation.SaSpaceCheckPermission;
+import com.xiaokai.kimopic.manager.auth.model.SpaceUserPermissionConstant;
 import com.xiaokai.kimopic.model.dto.spaceuser.SpaceUserAddRequest;
 import com.xiaokai.kimopic.model.dto.spaceuser.SpaceUserEditRequest;
 import com.xiaokai.kimopic.model.dto.spaceuser.SpaceUserQueryRequest;
@@ -15,6 +17,8 @@ import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.vo.spaceuser.SpaceUserVO;
 import com.xiaokai.kimopic.service.SpaceUserService;
 import com.xiaokai.kimopic.service.UserService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "SpaceUserController", description = "空间用户成员管理")
 @RestController
 @RequestMapping("/spaceUser")
 @Slf4j
@@ -41,6 +46,8 @@ public class SpaceUserController {
      * 添加成员到空间
      */
     @PostMapping("/add")
+    @Operation(summary = "添加成员到空间")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
     public BaseResponse<Long> addSpaceUser(@RequestBody SpaceUserAddRequest spaceUserAddRequest, HttpServletRequest request) {
         ThrowUtils.throwIf(spaceUserAddRequest == null, ErrorCode.PARAMS_ERROR);
         long id = spaceUserService.addSpaceUser(spaceUserAddRequest);
@@ -51,6 +58,8 @@ public class SpaceUserController {
      * 从空间移除成员
      */
     @PostMapping("/delete")
+    @Operation(summary = "从空间移除成员")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
     public BaseResponse<Boolean> deleteSpaceUser(@RequestBody DeleteRequest deleteRequest,
                                                  HttpServletRequest request) {
         if (deleteRequest == null || deleteRequest.getId() <= 0) {
@@ -70,6 +79,8 @@ public class SpaceUserController {
      * 查询某个成员在某个空间的信息
      */
     @PostMapping("/get")
+    @Operation(summary = "查询某个成员在某个空间的信息")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
     public BaseResponse<SpaceUser> getSpaceUser(@RequestBody SpaceUserQueryRequest spaceUserQueryRequest) {
         // 参数校验
         ThrowUtils.throwIf(spaceUserQueryRequest == null, ErrorCode.PARAMS_ERROR);
@@ -86,6 +97,8 @@ public class SpaceUserController {
      * 查询成员信息列表
      */
     @PostMapping("/list")
+    @Operation(summary = "查询成员信息列表")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
     public BaseResponse<List<SpaceUserVO>> listSpaceUser(@RequestBody SpaceUserQueryRequest spaceUserQueryRequest,
                                                          HttpServletRequest request) {
         ThrowUtils.throwIf(spaceUserQueryRequest == null, ErrorCode.PARAMS_ERROR);
@@ -99,6 +112,8 @@ public class SpaceUserController {
      * 编辑成员信息（设置权限）
      */
     @PostMapping("/edit")
+    @Operation(summary = "编辑成员信息（设置权限）")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
     public BaseResponse<Boolean> editSpaceUser(@RequestBody SpaceUserEditRequest spaceUserEditRequest,
                                                HttpServletRequest request) {
         if (spaceUserEditRequest == null || spaceUserEditRequest.getId() <= 0) {
@@ -123,6 +138,7 @@ public class SpaceUserController {
      * 查询我加入的团队空间列表
      */
     @PostMapping("/list/my")
+    @Operation(summary = "查询我加入的团队空间列表")
     public BaseResponse<List<SpaceUserVO>> listMyTeamSpace(HttpServletRequest request) {
         User loginUser = userService.getLoginUser(request);
         SpaceUserQueryRequest spaceUserQueryRequest = new SpaceUserQueryRequest();

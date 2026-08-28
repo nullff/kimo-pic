@@ -1,0 +1,200 @@
+### =====================================================
+### _setup.http 环境准备脚本（首次运行本文件）
+###
+### 作用：为 picture.http / space_user.http 准备运行时变量
+###   1. 登录 5 个账号，并把 SESSION/satoken 写入全局变量（Cookie）
+###   2. 管理员创建 3 个测试账号（editor / viewer / outsider，默认密码 12345678）
+###   3. 普通用户 kimo_test_20260811 创建团队空间（创建人自动成为 admin 成员）
+###   4. 团队空间创建人添加 editor / viewer 为成员（outsider 保持非成员身份）
+###
+### 使用说明：
+###   - 从上到下按顺序执行（可使用 "Run All Requests in File"）
+###   - 登录请求可重复执行；创建账号/空间/成员请求重复执行会因
+###     "账号已存在 / 每类空间只能创建一个 / 空间用户已存在" 报错，属正常现象
+###   - 执行后全局变量对 picture.http / space_user.http 自动生效
+###   - 若中间某步失败，后续依赖它的请求也会失败，请按顺序排查
+###
+### ⚠️ 环境要求：
+###   本项目的 sa-token 使用 sa-token-redis-template 1.46.0，登录写入 token 时
+###   会发送 Redis 6.0+ 才支持的 SET ... KEEPTTL 命令；若本地 Redis 版本 < 6.0，
+###   登录接口会返回 50000（Redis ERR syntax error），请先升级 Redis 至 6.0+。
+### =====================================================
+
+### 1.1 管理员登录（kimoju）→ 提取 adminCookie / adminUserId
+POST {{baseUrl}}/user/login
+Content-Type: application/json
+
+{
+  "userAccount": "{{adminAccount}}",
+  "userPassword": "{{adminPassword}}"
+}
+
+> {%
+    client.global.set("adminCookie", response.headers.valuesOf("Set-Cookie").map(c => c.split(";")[0]).join("; "));
+    client.global.set("adminUserId", response.body.data.id);
+%}
+
+### 1.2 普通用户登录（kimo_test_20260811）→ 提取 commonUserCookie / commonUserId
+POST {{baseUrl}}/user/login
+Content-Type: application/json
+
+{
+  "userAccount": "{{commonUserAccount}}",
+  "userPassword": "{{commonUserPassword}}"
+}
+
+> {%
+    client.global.set("commonUserCookie", response.headers.valuesOf("Set-Cookie").map(c => c.split(";")[0]).join("; "));
+    client.global.set("commonUserId", response.body.data.id);
+%}
+
+### 2.1 管理员创建协作者账号 kimo_editor_20260827（默认密码 12345678）→ 提取 editorUserId
+POST {{baseUrl}}/user/add
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "userAccount": "{{editorAccount}}",
+  "userName": "团队协作者",
+  "userRole": "user"
+}
+
+> {%
+    client.global.set("editorUserId", response.body.data);
+%}
+
+### 2.2 管理员创建只读账号 kimo_viewer_20260827 → 提取 viewerUserId
+POST {{baseUrl}}/user/add
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "userAccount": "{{viewerAccount}}",
+  "userName": "团队只读者",
+  "userRole": "user"
+}
+
+> {%
+    client.global.set("viewerUserId", response.body.data);
+%}
+
+### 2.3 管理员创建非成员账号 kimo_outsider_20260827 → 提取 outsiderUserId
+POST {{baseUrl}}/user/add
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "userAccount": "{{outsiderAccount}}",
+  "userName": "非团队成员",
+  "userRole": "user"
+}
+
+> {%
+    client.global.set("outsiderUserId", response.body.data);
+%}
+
+### 3.1 协作者登录（kimo_editor_20260827）→ 提取 editorCookie
+POST {{baseUrl}}/user/login
+Content-Type: application/json
+
+{
+  "userAccount": "{{editorAccount}}",
+  "userPassword": "{{editorPassword}}"
+}
+
+> {%
+    client.global.set("editorCookie", response.headers.valuesOf("Set-Cookie").map(c => c.split(";")[0]).join("; "));
+%}
+
+### 3.2 只读者登录（kimo_viewer_20260827）→ 提取 viewerCookie
+POST {{baseUrl}}/user/login
+Content-Type: application/json
+
+{
+  "userAccount": "{{viewerAccount}}",
+  "userPassword": "{{viewerPassword}}"
+}
+
+> {%
+    client.global.set("viewerCookie", response.headers.valuesOf("Set-Cookie").map(c => c.split(";")[0]).join("; "));
+%}
+
+### 3.3 非成员登录（kimo_outsider_20260827）→ 提取 outsiderCookie
+POST {{baseUrl}}/user/login
+Content-Type: application/json
+
+{
+  "userAccount": "{{outsiderAccount}}",
+  "userPassword": "{{outsiderPassword}}"
+}
+
+> {%
+    client.global.set("outsiderCookie", response.headers.valuesOf("Set-Cookie").map(c => c.split(";")[0]).join("; "));
+%}
+
+### 4.1 kimo_test 创建团队空间（spaceType=1，level=0 普通版）→ 提取 teamSpaceId
+### 说明：非管理员每类空间只能创建一个；创建人自动插入 admin 成员记录
+POST {{baseUrl}}/space/add
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceName": "kimo_test团队空间",
+  "spaceLevel": 0,
+  "spaceType": 1
+}
+
+> {%
+    client.global.set("teamSpaceId", response.body.data);
+%}
+
+### 5.1 创建人添加协作者成员（spaceRole=editor）→ 提取 editorSpaceUserId
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{editorUserId}}",
+  "spaceRole": "editor"
+}
+
+> {%
+    client.global.set("editorSpaceUserId", response.body.data);
+%}
+
+### 5.2 创建人添加只读者成员（spaceRole=viewer）→ 提取 viewerSpaceUserId
+POST {{baseUrl}}/spaceUser/add
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}",
+  "userId": "{{viewerUserId}}",
+  "spaceRole": "viewer"
+}
+
+> {%
+    client.global.set("viewerSpaceUserId", response.body.data);
+%}
+
+### 5.3 说明：outsider 保持"非团队成员"身份，用于测试非成员无权限场景；
+### 成员的新增/改角色/删除操作在 space_user.http 中动态完成（使用 kimo01 账号）
+
+### 6.1 创建人查询团队成员列表 → 提取创建人自己的成员记录 id（teamCreatorSpaceUserId）
+POST {{baseUrl}}/spaceUser/list
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "spaceId": "{{teamSpaceId}}"
+}
+
+> {%
+    const list = response.body.data;
+    const commonUserId = client.global.get("commonUserId");
+    const creator = list.find(item => String(item.userId) === commonUserId);
+    if (creator) {
+        client.global.set("teamCreatorSpaceUserId", String(creator.id));
+    }
+%}

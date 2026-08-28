@@ -9,6 +9,7 @@ import com.xiaokai.kimopic.constant.UserConstant;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
+import com.xiaokai.kimopic.manager.auth.SpaceUserAuthManager;
 import com.xiaokai.kimopic.model.dto.space.SpaceAddRequest;
 import com.xiaokai.kimopic.model.dto.space.SpaceEditRequest;
 import com.xiaokai.kimopic.model.dto.space.SpaceQueryRequest;
@@ -27,6 +28,7 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
@@ -45,6 +47,8 @@ public class SpaceController {
     private UserService userService;
     @Resource
     private SpaceService spaceService;
+    @Autowired
+    private SpaceUserAuthManager spaceUserAuthManager;
 
     /**
      * 创建空间
@@ -161,11 +165,14 @@ public class SpaceController {
         ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR);
         // 仅本人或管理员可查看
         User loginUser = userService.getLoginUser(request);
-        if (!space.getUserId().equals(loginUser.getId()) && !userService.isAdmin(loginUser)) {
+        if (spaceUserAuthManager.getPermissionList(space, loginUser).isEmpty()) {
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR);
         }
+        SpaceVO spaceVO = spaceService.getSpaceVO(space, request);
+        List<String> permissionList = spaceUserAuthManager.getPermissionList(space, loginUser);
+        spaceVO.setPermissionList(permissionList);
         // 获取封装类
-        return ResultUtils.success(spaceService.getSpaceVO(space, request));
+        return ResultUtils.success(spaceVO);
     }
 
     /**

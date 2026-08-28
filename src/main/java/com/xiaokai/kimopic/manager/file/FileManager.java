@@ -1,4 +1,4 @@
-package com.xiaokai.kimopic.manager;
+package com.xiaokai.kimopic.manager.file;
 
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.io.FileUtil;

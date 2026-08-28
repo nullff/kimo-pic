@@ -5,9 +5,9 @@
 ## 功能特性
 
 - **用户模块**：注册、登录、退出、获取当前用户信息，管理员用户管理（增删改查、分页）
-- **空间模块**：注册成功后自动创建个人空间，每个用户一个私有空间（数据库唯一约束 + 用户级锁池 + 事务保证唯一），支持创建（未指定名称/级别/类型时使用默认值，非管理员仅可建普通版）、删除、编辑（本人）、更新（管理员）、单查与分页（实体 / VO 两套接口，普通用户仅能查看自己的空间），管理员可一键为未创建私人空间的历史用户批量创建（兼容老用户）
-- **团队协作**：空间分私有（0）与团队（1）两种类型，非管理员每类空间仅可创建一个（管理员不限）；团队空间创建者自动成为管理员成员，支持成员管理（添加 / 移除 / 查询 / 编辑角色、我的团队空间列表），成员角色分浏览者 viewer / 编辑者 editor / 管理员 admin
-- **权限认证**：基于 Sa-Token 双账号体系（用户会话 + 空间会话）实现空间级细粒度权限控制，角色与权限由 `biz/spaceUserAuthConfig.json` 配置驱动（成员管理、图片查看 / 上传 / 编辑 / 删除），Token 持久化到 Redis
+- **空间模块**：注册成功后自动创建个人空间，每个用户一个私有空间（用户级锁池 + 事务保证唯一；团队空间支持一用户多空间，故 space 表不设 userId 唯一约束），支持创建（未指定名称/级别/类型时使用默认值，非管理员仅可建普通版）、删除、编辑（本人）、更新（管理员）、单查与分页（实体 / VO 两套接口，普通用户仅能查看自己的空间），管理员可一键为未创建私人空间的历史用户批量创建（兼容老用户）
+- **团队协作**：空间分私有（0）与团队（1）两种类型，非管理员每类空间仅可创建一个（管理员不限，故 space 表不再对 userId 建唯一约束）；团队空间创建者自动成为管理员成员，支持成员管理（添加 / 移除 / 查询 / 编辑角色、我的团队空间列表），成员角色分浏览者 viewer / 编辑者 editor / 管理员 admin
+- **权限认证**：基于 Sa-Token 双账号体系（用户会话 + 空间会话）实现空间级细粒度权限控制，接口通过 `@SaSpaceCheckPermission` 注解声明所需权限码（成员管理、图片查看 / 上传 / 编辑 / 删除），权限由 `StpInterfaceImpl` 按请求上下文（spaceId / pictureId / spaceUserId）动态计算，角色与权限映射由 `biz/spaceUserAuthConfig.json` 配置驱动，Token 持久化到 Redis；图片 / 空间接口的 VO 附带当前用户 `permissionList` 权限列表供前端控制按钮显隐；JSON 请求体通过 `RequestWrapper` 缓存实现可重复读取
 - **图片模块**：文件 / URL 上传（携带图片 id 时重新上传更新，支持指定空间 spaceId，上传目录按空间划分）、编辑、删除、分页查询（实体与 VO 两套接口，支持按空间 id 过滤、仅查公共空间）、标签与分类、批量编辑（分类 / 标签 / 重命名，线程池异步分批更新）、Bing 壁纸批量抓取（优先使用原图地址）
 - **图片处理**：上传时通过腾讯云数据万象自动压缩为 webp 格式并生成 128×128 缩略图，压缩成功后自动删除原图节省存储空间；提取图片主色调 picColor 并落库，管理员可一键修复 picColor 为空的历史图片（复用上传流程重新上传并同步空间配额）
 - **图片检索**：按主色调颜色搜索图片（颜色相似度计算）、以图搜图（基于 Bing 图片搜索，传入图片 URL 返回相似图片列表）
@@ -54,7 +54,7 @@
    mysql -uroot -p < sql/create_table.sql
    ```
 
-   脚本会创建 `user`（用户）、`picture`（图片，含审核字段、缩略图地址 `thumbnailUrl` 与空间关联 `spaceId`）、`space`（空间，含 `userId` 唯一约束与 `spaceType` 空间类型）、`space_user`（空间成员，含 `spaceId + userId` 唯一约束与 `spaceRole` 角色）四张表及对应索引。
+   脚本会创建 `user`（用户）、`picture`（图片，含审核字段、缩略图地址 `thumbnailUrl`、空间关联 `spaceId` 与主色调 `picColor`）、`space`（空间，含 `spaceType` 空间类型；团队空间允许一用户多空间，故不设 `userId` 唯一约束）、`space_user`（空间成员，含 `spaceId + userId` 唯一约束与 `spaceRole` 角色）四张表及对应索引。
 
 2. 修改 `src/main/resources/application.yaml` 中的数据库连接配置：
 
@@ -113,7 +113,7 @@ kimo-pic
 │   ├── constant                        # 常量（用户角色等）
 │   ├── controller                      # 控制器（User / Picture / Space / SpaceAnalyze / SpaceUser / File / Health）
 │   ├── exception                       # 异常体系（BusinessException、ErrorCode、全局异常处理器）
-│   ├── manager                         # 能力管理（CosManager、FileManager、上传模板与实现、auth 空间权限）
+│   ├── manager                         # 能力管理（file 文件存储 / auth 空间权限 / upload 上传模板 / imagesearch 以图搜图）
 │   ├── mapper                          # MyBatis-Plus Mapper 接口
 │   ├── model                           # 实体、DTO、枚举、VO
 │   │   ├── dto                         # 请求参数（user / picture / space / analyze / spaceuser / file）
@@ -127,6 +127,12 @@ kimo-pic
     ├── biz                             # 业务配置（spaceUserAuthConfig.json 空间角色权限）
     ├── application.yaml                # 应用配置
     └── logback-spring.xml              # 日志配置
+
+另有：
+
+- `docs/sa-token-guide.md`              # Sa-Token 鉴权体系完全指南（权限链路、权限矩阵、FAQ，附 Mermaid 流程图）
+- `httpTest/`                           # IDEA HTTP Client 接口测试（_setup.http 环境准备 + picture / space_user 场景）
+- `PROJECT_STATE.md`                    # 项目状态速览（供新会话快速恢复上下文）
 ```
 
 ## 配置说明

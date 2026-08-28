@@ -1,0 +1,548 @@
+### =====================================================
+### PictureController 接口测试
+### 前置条件：先运行 _setup.http（登录 5 个账号、创建团队空间与成员）
+###
+### 账号说明：
+###   admin     = kimoju（管理员）
+###   commonUser = kimo_test_20260811（普通用户，团队空间创建人）
+###   editor    = kimo_editor_20260827（团队协作者）
+###   viewer    = kimo_viewer_20260827（团队只读者）
+###   outsider  = kimo_outsider_20260827（非团队成员）
+###
+### 权限模型（StpInterfaceImpl）：
+###   公开图库：本人或管理员全权限，他人仅可查看
+###   私有空间：仅空间创建人或管理员全权限
+###   团队空间：按 space_user 角色（viewer/editor/admin）分配权限
+###
+### 错误码：0 成功 / 40100 未登录 / 40101 无权限 / 40400 不存在 / 50000 系统异常
+### 注意：Long 类型在响应中序列化为字符串（JsonConfig 配置）
+### =====================================================
+
+### 0.1 未登录访问图片详情（预期失败：40100 未登录）
+GET {{baseUrl}}/picture/get/vo?id={{openPictureId}}
+
+### ============ 一、图片上传（multipart） ============
+
+### 1.1 上传图片到公开图库-管理员（预期成功）→ 提取 publicTestPictureId
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{adminCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{publicPicName}}
+--WebAppBoundary--
+
+> {%
+    client.global.set("publicTestPictureId", response.body.data.id);
+%}
+
+### 1.2 上传图片到公开图库-普通用户（预期成功）→ 提取 commonPublicTestPictureId
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{commonUserCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{publicPicName}}
+--WebAppBoundary--
+
+> {%
+    client.global.set("commonPublicTestPictureId", response.body.data.id);
+%}
+
+### 1.3 上传图片到 kimoju 私有空间-管理员（预期成功，管理员在私有空间有全权限）→ 提取 privateTestPictureId
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{adminCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{privatePicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{privateSpaceId}}
+--WebAppBoundary--
+
+> {%
+    client.global.set("privateTestPictureId", response.body.data.id);
+%}
+
+### 1.4 上传图片到 kimoju 私有空间-kimoju 本人（预期成功）
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{adminCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{privatePicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{privateSpaceId}}
+--WebAppBoundary--
+
+### 1.5 上传图片到 kimoju 私有空间-kimo_test（预期失败：40101 无权限，非空间创建人）
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{commonUserCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{privatePicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{privateSpaceId}}
+--WebAppBoundary--
+
+### 1.6 上传图片到团队空间-创建人 kimo_test（预期成功）→ 提取 teamTestPictureId
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{commonUserCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{teamPicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{teamSpaceId}}
+--WebAppBoundary--
+
+> {%
+    client.global.set("teamTestPictureId", response.body.data.id);
+%}
+
+### 1.7 上传图片到团队空间-协作者 editor（预期成功，editor 有上传权限）
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{editorCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{teamPicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{teamSpaceId}}
+--WebAppBoundary--
+
+### 1.8 上传图片到团队空间-只读者 viewer（预期失败：40101 无权限，viewer 无上传权限）
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{viewerCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{teamPicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{teamSpaceId}}
+--WebAppBoundary--
+
+### 1.9 上传图片到团队空间-非成员 outsider（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/upload
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+Cookie: {{outsiderCookie}}
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="11.png"
+Content-Type: image/png
+
+< 11.png
+--WebAppBoundary
+Content-Disposition: form-data; name="picName"
+
+{{teamPicName}}
+--WebAppBoundary
+Content-Disposition: form-data; name="spaceId"
+
+{{teamSpaceId}}
+--WebAppBoundary--
+
+### ============ 二、图片编辑 ============
+
+### 2.1 编辑公开图库图片（admin 上传的测试图）-管理员（预期成功）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{publicTestPictureId}}",
+  "name": "{{editedName}}",
+  "category": "素材"
+}
+
+### 2.2 编辑公开图库图片（admin 上传的测试图）-kimo_test（预期失败：40101 无权限，非本人非管理员仅可查看）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{publicTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### 2.3 编辑公开图库图片（芙宁娜_10，kimoju 上传）-kimoju 本人（预期成功）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{openPictureId}}",
+  "name": "芙宁娜_10"
+}
+
+### 2.4 编辑 kimoju 私有空间图片（admin 上传到私有空间的测试图）-kimoju（预期成功，空间创建人）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{privateTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### 2.5 编辑 kimoju 私有空间图片-kimo_test（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{privateTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### 2.6 编辑团队空间图片（kimo_test 上传）-协作者 editor（预期成功，editor 有编辑权限）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "id": "{{teamTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### 2.7 编辑团队空间图片-只读者 viewer（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{viewerCookie}}
+
+{
+  "id": "{{teamTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### 2.8 编辑团队空间图片-非成员 outsider（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/edit
+Content-Type: application/json
+Cookie: {{outsiderCookie}}
+
+{
+  "id": "{{teamTestPictureId}}",
+  "name": "{{editedName}}"
+}
+
+### ============ 三、图片查看 ============
+
+### 3.1 查看公开图库图片 VO（芙宁娜_10）-普通用户（预期成功，公开图库人人可看）
+GET {{baseUrl}}/picture/get/vo?id={{openPictureId}}
+Cookie: {{commonUserCookie}}
+
+### 3.2 查看 kimoju 私有空间图片 VO（kimo-游泳）-kimoju（预期成功）
+GET {{baseUrl}}/picture/get/vo?id={{privatePictureId}}
+Cookie: {{adminCookie}}
+
+### 3.3 查看 kimoju 私有空间图片 VO-kimo_test（预期失败：40101 无权限，非空间创建人）
+GET {{baseUrl}}/picture/get/vo?id={{privatePictureId}}
+Cookie: {{commonUserCookie}}
+
+### 3.4 查看团队空间图片 VO-只读者 viewer（预期成功，成员可查看）
+GET {{baseUrl}}/picture/get/vo?id={{teamTestPictureId}}
+Cookie: {{viewerCookie}}
+
+### 3.5 查看团队空间图片 VO-非成员 outsider（预期失败：40101 无权限）
+GET {{baseUrl}}/picture/get/vo?id={{teamTestPictureId}}
+Cookie: {{outsiderCookie}}
+
+### ============ 四、分页查询 ============
+
+### 4.1 分页查询图片列表（仅管理员）-管理员（预期成功）
+POST {{baseUrl}}/picture/list/page
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}}
+}
+
+### 4.2 分页查询图片列表（仅管理员）-普通用户（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/list/page
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}}
+}
+
+### 4.3 分页查询公开图库 VO 列表-普通用户（预期成功，只返回已过审的公开图片）
+POST {{baseUrl}}/picture/list/page/vo
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}}
+}
+
+### 4.4 分页查询 kimoju 私有空间 VO 列表-kimo_test（预期失败：40101 没有空间权限）
+POST {{baseUrl}}/picture/list/page/vo
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}},
+  "spaceId": "{{privateSpaceId}}"
+}
+
+### 4.5 分页查询 kimoju 私有空间 VO 列表-kimoju（预期成功）
+POST {{baseUrl}}/picture/list/page/vo
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}},
+  "spaceId": "{{privateSpaceId}}"
+}
+
+### 4.6 分页查询团队空间 VO 列表-只读者 viewer（预期成功，团队成员可查看空间图片）
+POST {{baseUrl}}/picture/list/page/vo
+Content-Type: application/json
+Cookie: {{viewerCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}},
+  "spaceId": "{{teamSpaceId}}"
+}
+
+### 4.7 已废弃-分页查询 VO 列表（多级缓存）-管理员（预期成功）
+POST {{baseUrl}}/picture/list/page/vo/cache/multi
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "current": {{currentPage}},
+  "pageSize": {{pageSize}}
+}
+
+### 4.8 刷新图片列表缓存（仅管理员）-管理员（预期成功）
+POST {{baseUrl}}/picture/list/page/vo/cache/refresh
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+### ============ 五、其他功能 ============
+
+### 5.1 获取图片标签和分类列表（无需登录，预期成功）
+GET {{baseUrl}}/picture/tag_category
+
+### 5.2 通过 URL 上传图片-管理员（预期成功；needUploadFileUrl 需为可访问的图片 URL）
+POST {{baseUrl}}/picture/upload/url
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "fileUrl": "{{needUploadFileUrl}}",
+  "picName": "url_upload_test"
+}
+
+### 5.3 批量编辑团队空间图片-协作者 editor（预期成功，editor 有编辑权限）
+POST {{baseUrl}}/picture/edit/batch
+Content-Type: application/json
+Cookie: {{editorCookie}}
+
+{
+  "pictureIdList": ["{{teamTestPictureId}}"],
+  "spaceId": "{{teamSpaceId}}",
+  "nameRule": "batch_edited_team_{序号}",
+  "tags": ["team"]
+}
+
+### 5.4 批量编辑团队空间图片-只读者 viewer（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/edit/batch
+Content-Type: application/json
+Cookie: {{viewerCookie}}
+
+{
+  "pictureIdList": ["{{teamTestPictureId}}"],
+  "spaceId": "{{teamSpaceId}}",
+  "nameRule": "batch_edited_team_{序号}"
+}
+
+### 5.5 审核图片（仅管理员）-管理员审核 kimo_test 上传的公开图（预期成功）
+POST {{baseUrl}}/picture/review
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{commonPublicTestPictureId}}",
+  "reviewStatus": 1,
+  "reviewMessage": "httpTest 自动审核通过"
+}
+
+### 5.6 根据 id 获取图片（仅管理员）-管理员（预期成功）
+GET {{baseUrl}}/picture/get?id={{openPictureId}}
+Cookie: {{adminCookie}}
+
+### 5.7 更新图片（仅管理员）-管理员（预期成功）
+POST {{baseUrl}}/picture/update
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "id": "{{publicTestPictureId}}",
+  "name": "{{editedName}}",
+  "category": "模板"
+}
+
+### ============ 六、搜索 ============
+
+### 6.1 以图搜图-普通用户（预期成功；依赖外网图片搜索服务，网络不可用时可能失败）
+POST {{baseUrl}}/picture/search/picture
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "pictureId": "{{openPictureId}}"
+}
+
+### 6.2 按颜色搜索 kimoju 私有空间图片-kimoju（预期成功）
+POST {{baseUrl}}/picture/search/color
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "picColor": "{{searchColor}}",
+  "spaceId": "{{privateSpaceId}}"
+}
+
+### 6.3 按颜色搜索 kimoju 私有空间图片-kimo_test（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/search/color
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "picColor": "{{searchColor}}",
+  "spaceId": "{{privateSpaceId}}"
+}
+
+### ============ 七、AI 扩图（依赖环境变量 ALIYUN_AI_API_KEY） ============
+
+### 7.1 创建 AI 扩图任务-kimoju（预期成功；未配置 ALIYUN_AI_API_KEY 时会失败）→ 提取 taskId
+POST {{baseUrl}}/picture/out_painting/create_task
+Content-Type: application/json
+Cookie: {{adminCookie}}
+
+{
+  "pictureId": "{{privatePictureId}}",
+  "parameters": {
+    "xScale": 1.0,
+    "yScale": 1.0,
+    "bestQuality": true,
+    "limitImageSize": true
+  }
+}
+
+> {%
+    if (response.body.data && response.body.data.output) {
+        client.global.set("taskId", response.body.data.output.taskId);
+    }
+%}
+
+### 7.2 查询 AI 扩图任务-管理员（预期成功；依赖上一步 taskId 与阿里云接口）
+GET {{baseUrl}}/picture/out_painting/get_task?taskId={{taskId}}
+Cookie: {{adminCookie}}
+
+### ============ 八、删除图片 ============
+
+### 8.1 删除公开图库图片（kimo_test 上传的测试图）-本人 kimo_test（预期成功）
+POST {{baseUrl}}/picture/delete
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{commonPublicTestPictureId}}"
+}
+
+### 8.2 删除公开图库图片（admin 上传的测试图）-kimo_test（预期失败：40101 无权限，非本人）
+POST {{baseUrl}}/picture/delete
+Content-Type: application/json
+Cookie: {{commonUserCookie}}
+
+{
+  "id": "{{publicTestPictureId}}"
+}
+
+### 8.3 删除团队空间图片-非成员 outsider（预期失败：40101 无权限）
+POST {{baseUrl}}/picture/delete
+Content-Type: application/json
+Cookie: {{outsiderCookie}}
+
+{
+  "id": "{{teamTestPictureId}}"
+}

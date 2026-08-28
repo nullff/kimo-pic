@@ -5,6 +5,11 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.xiaokai.kimopic.manager.auth.model.SpaceUserAuthConfig;
 import com.xiaokai.kimopic.manager.auth.model.SpaceUserRole;
+import com.xiaokai.kimopic.model.entity.Space;
+import com.xiaokai.kimopic.model.entity.SpaceUser;
+import com.xiaokai.kimopic.model.entity.User;
+import com.xiaokai.kimopic.model.enums.SpaceRoleEnum;
+import com.xiaokai.kimopic.model.enums.SpaceTypeEnum;
 import com.xiaokai.kimopic.service.SpaceUserService;
 import com.xiaokai.kimopic.service.UserService;
 import jakarta.annotation.Resource;
@@ -12,6 +17,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import static com.xiaokai.kimopic.model.enums.SpaceTypeEnum.TEAM;
 
 @Component
 public class SpaceUserAuthManager {
@@ -46,4 +53,46 @@ public class SpaceUserAuthManager {
         }
         return role.getPermissions();
     }
+
+    public List<String> getPermissionList(Space space, User loginUser) {
+        if (loginUser == null) {
+            return new ArrayList<>();
+        }
+        // 管理员权限
+        List<String> ADMIN_PERMISSIONS = getPermissionsByRole(SpaceRoleEnum.ADMIN.getValue());
+        // 公共图库
+        if (space == null) {
+            if (userService.isAdmin(loginUser)) {
+                return ADMIN_PERMISSIONS;
+            }
+            return new ArrayList<>();
+        }
+        SpaceTypeEnum spaceTypeEnum = SpaceTypeEnum.getEnumByValue(space.getSpaceType());
+        if (spaceTypeEnum == null) {
+            return new ArrayList<>();
+        }
+        // 根据空间获取对应的权限
+        switch (spaceTypeEnum) {
+            case PRIVATE:
+                // 私有空间，仅本人或管理员有所有权限
+                if (space.getUserId().equals(loginUser.getId()) || userService.isAdmin(loginUser)) {
+                    return ADMIN_PERMISSIONS;
+                } else {
+                    return new ArrayList<>();
+                }
+            case TEAM:
+                // 团队空间，查询 SpaceUser 并获取角色和权限
+                SpaceUser spaceUser = spaceUserService.lambdaQuery()
+                        .eq(SpaceUser::getSpaceId, space.getId())
+                        .eq(SpaceUser::getUserId, loginUser.getId())
+                        .one();
+                if (spaceUser == null) {
+                    return new ArrayList<>();
+                } else {
+                    return getPermissionsByRole(spaceUser.getSpaceRole());
+                }
+        }
+        return new ArrayList<>();
+    }
+
 }

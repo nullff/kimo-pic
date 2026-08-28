@@ -16,7 +16,10 @@ import com.xiaokai.kimopic.constant.UserConstant;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
-import com.xiaokai.kimopic.manager.CosManager;
+import com.xiaokai.kimopic.manager.file.CosManager;
+import com.xiaokai.kimopic.manager.auth.SpaceUserAuthManager;
+import com.xiaokai.kimopic.manager.auth.annotation.SaSpaceCheckPermission;
+import com.xiaokai.kimopic.manager.auth.model.SpaceUserPermissionConstant;
 import com.xiaokai.kimopic.manager.imagesearch.sub.ImageSearchApiFacade;
 import com.xiaokai.kimopic.model.dto.picture.*;
 import com.xiaokai.kimopic.model.entity.Picture;
@@ -66,6 +69,8 @@ public class PictureController {
     private SpaceService spaceService;
     @Resource
     private AliYunAiApi aliYunAiApi;
+    @Resource
+    private SpaceUserAuthManager spaceUserAuthManager;
 
 
     /**
@@ -73,6 +78,7 @@ public class PictureController {
      */
     @Operation(summary = "上传图片（本人可上传，本人和管理员可编辑）", description = "支持新增上传；携带图片 id 时表示重新上传更新")
     @PostMapping("/upload")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_UPLOAD)
     public BaseResponse<PictureVO> uploadPicture(
             @RequestPart("file") MultipartFile multipartFile,
             PictureUploadRequest pictureUploadRequest,
@@ -87,6 +93,7 @@ public class PictureController {
      */
     @Operation(summary = "通过 URL 上传图片（本人可上传，本人和管理员可编辑）", description = "支持新增上传；携带图片 id 时表示重新上传更新")
     @PostMapping("/upload/url")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_UPLOAD)
     public BaseResponse<PictureVO> uploadPictureByUrl(
             @RequestBody PictureUploadRequest pictureUploadRequest,
             @Parameter(hidden = true) HttpServletRequest request) {
@@ -102,6 +109,7 @@ public class PictureController {
      */
     @Operation(summary = "删除图片", description = "仅本人或管理员可删除")
     @PostMapping("/delete")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_DELETE)
     public BaseResponse<Boolean> deletePicture(@RequestBody DeleteRequest deleteRequest, @Parameter(hidden = true) HttpServletRequest request) {
         if (deleteRequest == null || deleteRequest.getId() <= 0) {
             throw new BusinessException(ErrorCode.PARAMS_ERROR);
@@ -162,6 +170,7 @@ public class PictureController {
      */
     @Operation(summary = "根据 id 获取图片 VO", description = "含创建用户信息")
     @GetMapping("/get/vo")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     public BaseResponse<PictureVO> getPictureVOById(long id, @Parameter(hidden = true) HttpServletRequest request) {
         ThrowUtils.throwIf(id <= 0, ErrorCode.PARAMS_ERROR);
         // 查询数据库
@@ -169,12 +178,17 @@ public class PictureController {
         ThrowUtils.throwIf(picture == null, ErrorCode.NOT_FOUND_ERROR);
         // 空间权限校验
         Long spaceId = picture.getSpaceId();
+        Space space = null;
         if (spaceId != null) {
-            User loginUser = userService.getLoginUser(request);
-            pictureService.checkPictureAuth(loginUser, picture);
+            space = spaceService.getById(spaceId);
+            ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
         }
+        User loginUser = userService.getLoginUser(request);
+        List<String> permissionList = spaceUserAuthManager.getPermissionList(space, loginUser);
+        PictureVO pictureVO = pictureService.getPictureVO(picture, request);
+        pictureVO.setPermissionList(permissionList);
         // 获取封装类
-        return ResultUtils.success(pictureService.getPictureVO(picture, request));
+        return ResultUtils.success(pictureVO);
     }
 
     /**
@@ -197,6 +211,7 @@ public class PictureController {
      */
     @Operation(summary = "分页获取图片 VO 列表", description = "含创建用户信息，限制每页最大 20 条")
     @PostMapping("/list/page/vo")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     public BaseResponse<Page<PictureVO>> listPictureVOByPage(@RequestBody PictureQueryRequest pictureQueryRequest,
                                                              @Parameter(hidden = true) HttpServletRequest request) {
         long current = pictureQueryRequest.getCurrent();
@@ -217,9 +232,6 @@ public class PictureController {
                 // 私有空间
                 Space space = spaceService.getById(spaceId);
                 ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
-                if (!loginUser.getId().equals(space.getUserId())) {
-                    throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有空间权限");
-                }
             }
 
         }
@@ -235,6 +247,7 @@ public class PictureController {
      */
     @Operation(summary = "编辑图片", description = "仅本人或管理员可编辑")
     @PostMapping("/edit")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_EDIT)
     public BaseResponse<Boolean> editPicture(@RequestBody PictureEditRequest pictureEditRequest, @Parameter(hidden = true) HttpServletRequest request) {
         if (pictureEditRequest == null || pictureEditRequest.getId() <= 0) {
             throw new BusinessException(ErrorCode.PARAMS_ERROR);
@@ -296,6 +309,7 @@ public class PictureController {
      */
     @Operation(summary = "已废弃-分页获取图片 VO 列表（redis缓存）", description = "含创建用户信息，限制每页最大 20 条")
     @PostMapping("/list/page/vo/cache")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     @Deprecated
     public BaseResponse<Page<PictureVO>> listPictureVOByPageWithCache(@RequestBody PictureQueryRequest pictureQueryRequest,
                                                                       @Parameter(hidden = true) HttpServletRequest request) {
@@ -361,6 +375,7 @@ public class PictureController {
      */
     @Operation(summary = "已废弃-分页获取图片 VO 列表（caffeine缓存）", description = "含创建用户信息，限制每页最大 20 条")
     @PostMapping("/list/page/vo/cache/caffeine")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     @Deprecated
     public BaseResponse<Page<PictureVO>> listPictureVOByPageWithCaffeine(@RequestBody PictureQueryRequest pictureQueryRequest,
                                                                       @Parameter(hidden = true) HttpServletRequest request) {
@@ -422,6 +437,7 @@ public class PictureController {
      */
     @Operation(summary = "分页获取图片 VO 列表（多级缓存）", description = "含创建用户信息，限制每页最大 20 条")
     @PostMapping("/list/page/vo/cache/multi")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     public BaseResponse<Page<PictureVO>> listPictureVOByPageWithMultiCache(@RequestBody PictureQueryRequest pictureQueryRequest,
                                                                          @Parameter(hidden = true) HttpServletRequest request) {
         long current = pictureQueryRequest.getCurrent();
@@ -519,6 +535,7 @@ public class PictureController {
      */
     @PostMapping("/search/picture")
     @Operation(summary = "以图搜图", description = "返回相似图片列表")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     public BaseResponse<List<ImageSearchResult>> searchPictureByPicture(@RequestBody SearchPictureByPictureRequest searchPictureByPictureRequest) {
         ThrowUtils.throwIf(searchPictureByPictureRequest == null, ErrorCode.PARAMS_ERROR);
         Long pictureId = searchPictureByPictureRequest.getPictureId();
@@ -534,6 +551,7 @@ public class PictureController {
      */
     @PostMapping("/search/color")
     @Operation(summary = "根据颜色搜索图片", description = "返回相似图片列表")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
     public BaseResponse<List<PictureVO>> searchPictureByColor(@RequestBody SearchPictureByColorRequest searchPictureByColorRequest, HttpServletRequest request) {
         ThrowUtils.throwIf(searchPictureByColorRequest == null, ErrorCode.PARAMS_ERROR);
         String picColor = searchPictureByColorRequest.getPicColor();
@@ -544,6 +562,7 @@ public class PictureController {
     }
 
 
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_EDIT)
     @Operation(summary = "批量编辑图片", description = "批量编辑图片信息")
     @PostMapping("/edit/batch")
     public BaseResponse<Boolean> editPictureByBatch(@RequestBody PictureEditByBatchRequest pictureEditByBatchRequest, HttpServletRequest request) {
@@ -556,6 +575,7 @@ public class PictureController {
     /**
      * 创建 AI 扩图任务
      */
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_EDIT)
     @Operation(summary = "创建 AI 扩图任务", description = "返回任务 ID")
     @PostMapping("/out_painting/create_task")
     public BaseResponse<CreateOutPaintingTaskResponse> createPictureOutPaintingTask(
@@ -572,6 +592,7 @@ public class PictureController {
     /**
      * 查询 AI 扩图任务
      */
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_EDIT)
     @Operation(summary = "查询 AI 扩图任务", description = "返回任务详情")
     @GetMapping("/out_painting/get_task")
     public BaseResponse<GetOutPaintingTaskResponse> getPictureOutPaintingTask(String taskId) {

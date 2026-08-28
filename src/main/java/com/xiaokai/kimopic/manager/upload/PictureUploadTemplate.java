@@ -13,7 +13,7 @@ import com.qcloud.cos.model.ciModel.persistence.ProcessResults;
 import com.xiaokai.kimopic.config.CosClientConfig;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
-import com.xiaokai.kimopic.manager.CosManager;
+import com.xiaokai.kimopic.manager.file.CosManager;
 import com.xiaokai.kimopic.model.dto.file.UploadPictureResult;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;

@@ -10,7 +10,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.exception.ThrowUtils;
-import com.xiaokai.kimopic.manager.CosManager;
+import com.xiaokai.kimopic.manager.file.CosManager;
 import com.xiaokai.kimopic.mapper.SpaceMapper;
 import com.xiaokai.kimopic.model.dto.space.SpaceAddRequest;
 import com.xiaokai.kimopic.model.dto.space.SpaceQueryRequest;
@@ -39,8 +39,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-
-import static javax.management.Query.eq;
 
 /**
 * @author nullff
@@ -147,7 +145,7 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
                     // 写入数据库
                     boolean result = this.save(space);
                     ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
-// 如果是团队空间，关联新增团队成员记录
+                    // 如果是团队空间，关联新增团队成员记录
                     if (SpaceTypeEnum.TEAM.getValue() == spaceAddRequest.getSpaceType()) {
                         SpaceUser spaceUser = new SpaceUser();
                         spaceUser.setSpaceId(space.getId());
@@ -156,7 +154,7 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space>
                         result = spaceUserService.save(spaceUser);
                         ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "创建团队成员记录失败");
                     }
-// 返回新写入的数据 id
+                    // 返回新写入的数据 id
                     return space.getId();
 
                 });
