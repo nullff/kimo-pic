@@ -1,0 +1,1 @@
+图片协同编辑事件接入 Redis 持久化与回放：编辑操作按图片 ID 持久化到 Redis List 操作记录流（RPUSH 追加、每次写入刷新 24h TTL 兜底），新用户加入时按序回放历史操作恢复最新编辑状态并提示当前编辑者，当前编辑者状态同步 Redis（退出/断线自动清理），广播与持久化共用 Long 转 String 的 ObjectMapper 防止精度丢失，Redis 异常 try-catch 降级不影响广播主流程；新增 httpTest/ws_verify.js 端到端验证脚本与 redis_check.js Redis 数据检查脚本，更新 README
