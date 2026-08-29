@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-基于 **Spring Boot 3.5.3 + JDK 21** 的图片社区后端服务（端口 `8123`，统一前缀 `/api`）。核心能力：用户注册登录、个人/团队空间、图片上传（文件/URL）与处理（压缩 webp + 128×128 缩略图 + 主色调提取 + 自动清理原图）、图片审核、按颜色/以图搜图检索、多级缓存分页、空间统计分析、AI 扩图（阿里云百炼）、Sa-Token 空间级细粒度权限。
+基于 **Spring Boot 3.5.3 + JDK 21** 的图片社区后端服务（端口 `8123`，统一前缀 `/api`）。核心能力：用户注册登录、个人/团队空间、图片上传（文件/URL）与处理（压缩 webp + 128×128 缩略图 + 主色调提取 + 自动清理原图）、图片审核、按颜色/以图搜图检索、多级缓存分页、空间统计分析、AI 扩图（阿里云百炼）、图片协同编辑（WebSocket + Disruptor + Redis 持久化回放）、Sa-Token 空间级细粒度权限。
 
 数据库为 MySQL（`xm-kimopic`），Redis 存放会话与缓存（要求 6.0+，sa-token-redis-template 使用 `SET ... KEEPTTL`）。
 
@@ -18,18 +18,19 @@
 | 对象存储 | 腾讯云 COS（`cos_api` 5.6.227，数据万象压缩/缩略图） |
 | AI | 阿里云百炼 DashScope（`aliYunAi.apiKey` 走环境变量 `ALIYUN_AI_API_KEY`） |
 | 鉴权 | Sa-Token 1.46.0（spring-boot3-starter + redis-template，双账号体系） |
+| 实时通信 | spring-boot-starter-websocket（图片协同编辑）、Disruptor 3.4.2（事件驱动） |
 | 工具 | Hutool 5.8.46、jsoup 1.23.1（Bing 抓图）、Lombok |
 
 构建：`./mvnw.cmd compile`（Windows）/ `mvn spring-boot:run`；打包产物 `target/`。
 
 ## Git 状态
 
-- 分支 `master`；最近提交 `051b823`：实现团队空间与成员管理 + Sa-Token 双账号体系（空间会话、space_user 成员表、角色权限配置）。
-- 最新一批改动**尚未提交**，内容见下节「进行中的工作」。
+- 分支 `master`；最近提交：`008be3a` 图片协同编辑事件 Redis 持久化与回放（websocket 模块首次入库）、`8cdb8e2` 图片与空间接口 Sa-Token 注解化权限校验、`051b823` 团队空间与成员管理。
+- 工作区干净。
 
-## 进行中的工作（未提交变更）
+## Sa-Token 注解化改造备忘（已完成，提交 8cdb8e2）
 
-核心是 **Sa-Token 权限注解化改造**：把原本散落在 Service 层的 `checkPictureAuth` 权限校验，统一上移到 Controller 层的 `@SaSpaceCheckPermission` 注解（AOP 由 Sa-Token 拦截器完成），并让图片/空间接口的 VO 返回 `permissionList` 供前端控制按钮显隐。具体：
+核心是把原本散落在 Service 层的 `checkPictureAuth` 权限校验，统一上移到 Controller 层的 `@SaSpaceCheckPermission` 注解（AOP 由 Sa-Token 拦截器完成），并让图片/空间接口的 VO 返回 `permissionList` 供前端控制按钮显隐。具体：
 
 1. **Controller 注解化**：`PictureController`（上传/URL上传/删除/查看/分页/两个缓存分页/以图搜图/颜色搜索/批量编辑/AI扩图）与 `SpaceUserController`（add/delete/get/list/edit 成员管理）全部加 `@SaSpaceCheckPermission`；`SpaceController.getSpaceVOById` 改用权限列表判空替代"仅本人或管理员"。
 2. **VO 增加权限列表**：`PictureVO`、`SpaceVO` 新增 `permissionList` 字段，由 `SpaceUserAuthManager.getPermissionList(space, loginUser)` 计算。
@@ -59,6 +60,7 @@
 | spaceUser | 空间成员管理（添加/移除/查询/编辑角色/我的团队空间列表 `listMyTeamSpace`）；创建人自动成为 admin 成员 |
 | picture | 上传（文件/URL，携带 id 为重新上传）、编辑/删除（事务内扣减空间配额，锁池串行）、审核流、分页（实体/VO/三级缓存）、批量编辑（线程池异步）、Bing 批量抓取（优先原图地址）、按颜色/以图搜图 |
 | outPainting | 阿里云 AI 扩图：创建任务（前置校验扩展量 > 0）、查询任务；发送字段 `x_scale` 与接收字段 `xScale` 注解分离 |
+| websocket | 图片协同编辑（`/api/ws/picture/edit`）：Disruptor 事件驱动（Producer → RingBuffer → WorkHandler 单消费），仅团队空间 + `PICTURE_EDIT` 权限可握手；编辑操作按图片 ID 持久化 Redis List（`kimo:ws:picture:edit:action:{pictureId}`，RPUSH 追加 + 每次刷新 24h TTL），新用户加入按序回放历史操作并提示当前编辑者（`kimo:ws:picture:edit:editing:{pictureId}`，退出/断线 DEL）；内存态为主状态、Redis 为持久化副本，Redis 异常 try-catch 降级不影响广播；广播与持久化共用 Long→String 的 ObjectMapper 防精度丢失 |
 | spaceAnalyze | 使用状态/分类/标签/大小分布/用户行为/排名六类分析；排名仅管理员，其余复用 `checkSpaceAuth` |
 | file | 通用 COS 下载/上传（模板方法模式：`PictureUploadTemplate` + 文件/URL 两种实现） |
 
