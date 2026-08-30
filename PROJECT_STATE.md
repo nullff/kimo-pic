@@ -74,7 +74,7 @@
 ## 环境要求与启动
 
 - JDK 21、Maven 3.9+（或 `mvnw`）、MySQL 8.0、**Redis 6.0+**（必须，否则登录返回 50000）。
-- 环境变量：`ALIYUN_AI_API_KEY`（AI 扩图）。COS 密钥在 `application.yaml` 明文（README 建议改环境变量注入）。
+- 环境变量：`ALIYUN_AI_API_KEY`（AI 扩图）、`COS_SECRET_ID` / `COS_SECRET_KEY`（腾讯云 COS 密钥，均避免明文提交）。
 - 启动：导入 `sql/create_table.sql` → 启动 Redis/MySQL → `mvn spring-boot:run` → 健康检查 `GET /api/health`、文档 `http://localhost:8123/api/doc.html`。
 - 接口测试：IDEA HTTP Client，先跑 `httpTest/_setup.http` 再跑 `picture.http`/`space_user.http`；账号/密码见 `httpTest/http-client.env.json`（均为本地测试账号）。
 

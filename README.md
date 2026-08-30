@@ -45,7 +45,7 @@
 - Maven 3.9+（或使用项目自带的 `mvnw`）
 - MySQL 8.0
 - Redis 6+（登录会话与缓存功能依赖，未启动会影响登录和缓存接口）
-- 腾讯云 COS 存储桶（用于图片存储）
+- 腾讯云 COS 存储桶（用于图片存储，密钥通过环境变量 `COS_SECRET_ID` / `COS_SECRET_KEY` 注入）
 - 阿里云百炼 API Key（AI 扩图功能依赖，通过环境变量 `ALIYUN_AI_API_KEY` 注入）
 
 ### 启动步骤
@@ -68,14 +68,14 @@
        password: your_password
    ```
 
-3. 修改腾讯云 COS 配置（密钥请替换为自己的，建议通过环境变量注入，避免明文提交）：
+3. 修改腾讯云 COS 配置（密钥通过环境变量 `COS_SECRET_ID` / `COS_SECRET_KEY` 注入，避免明文提交）：
 
    ```yaml
    cos:
      client:
        host: https://<bucket>.cos.<region>.myqcloud.com
-       secret-id: your_secret_id
-       secret-key: your_secret_key
+       secret-id: ${COS_SECRET_ID}
+       secret-key: ${COS_SECRET_KEY}
        region: ap-nanjing
        bucket: your_bucket_name
    ```
@@ -151,7 +151,7 @@ kimo-pic
 | `spring.session.timeout` | Session 超时时间，默认 `2592000s`（30 天，与 sa-token.timeout 保持一致） |
 | `spring.session.redis.namespace` | Session 在 Redis 中的 key 命名空间，默认 `spring:session` |
 | `cos.client.host` | COS 访问域名 |
-| `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
+| `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥，通过环境变量 `COS_SECRET_ID` / `COS_SECRET_KEY` 注入（勿明文提交） |
 | `cos.client.region` | COS 地域 |
 | `cos.client.bucket` | COS 存储桶 |
 | `aliYunAi.apiKey` | 阿里云百炼 API Key（AI 扩图依赖，通过环境变量 `ALIYUN_AI_API_KEY` 注入，勿明文提交） |
