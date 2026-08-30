@@ -14,11 +14,11 @@
 - **AI 扩图**：接入阿里云百炼（DashScope）图像外扩能力，支持按像素扩展（top/bottom/left/right offset）与按比例扩展（x/y scale），提供创建任务与查询任务接口；提交前校验扩图参数（至少一个方向扩展量 > 0），扩图请求发送字段（`x_scale`）与前端接收字段（`xScale`）通过注解分离
 - **空间分析**：提供空间使用状态（用量 / 配额）、分类统计、标签统计、大小分布、用户上传行为、空间排名六类分析接口，排名分析仅管理员可用，其余接口按空间归属校验权限（复用 `checkSpaceAuth`）
 - **审核机制**：图片待审核 / 通过 / 拒绝状态流转，管理员审核并记录审核人与审核时间
-- **图片协同编辑**：基于 WebSocket（`/api/ws/picture/edit`）的图片实时协同编辑，仅团队空间且具备 `PICTURE_EDIT` 权限的成员可连接，Disruptor 无锁队列事件驱动解耦消息处理；编辑操作（放大 / 缩小 / 左旋 / 右旋）按图片 ID 持久化到 Redis 操作记录流（RPUSH 追加、每次写入刷新 24 小时 TTL），新用户加入时按序回放历史操作恢复最新编辑状态并提示当前编辑者；当前编辑者状态同步到 Redis（退出 / 断线自动清理），内存态为主状态、Redis 为持久化副本，Redis 异常自动降级不影响广播主流程
+- **图片协同编辑**：基于 WebSocket（`/api/ws/picture/edit`）的图片实时协同编辑，仅团队空间且具备 `PICTURE_EDIT` 权限的成员可连接，Disruptor 无锁队列事件驱动解耦消息处理；编辑操作（放大 / 缩小 / 左旋 / 右旋）按图片 ID 持久化到 Redis 操作记录流（RPUSH 追加、每次写入刷新 24 小时 TTL），新用户加入时按序回放历史操作恢复最新编辑状态并提示当前编辑者；当前编辑者状态同步到 Redis（退出 / 断线自动清理），内存态为主状态、Redis 为持久化副本，Redis 异常自动降级不影响广播主流程；用户退出登录或会话失效后服务端以自定义关闭码 4001 主动断开其全部连接，禁止登出后继续编辑
 - **缓存机制**：Caffeine 本地缓存 + Redis 多级缓存分页查询，两级缓存均采用 5~10 分钟随机过期时间防止雪崩；已废弃的单级缓存接口（Redis / Caffeine）保留兼容；提供管理员手动刷新接口（清除 Caffeine 与 Redis 中的分页列表缓存，下次访问时重新生成）
-- **会话管理**：基于 Spring Session + Redis 的分布式会话，登录状态可跨实例共享，Session 默认超时 120 分钟
+- **会话管理**：基于 Spring Session + Redis 的分布式会话，登录状态可跨实例共享，Session 超时 30 天（与 Sa-Token 保持一致，避免权限接口与登录态过期不一致）
 - **对象存储**：基于腾讯云 COS，公共图库按用户 id、空间图片按空间 id 划分目录；采用模板方法模式统一处理文件上传与 URL 抓取；删除图片时异步清理 COS 关联对象（原图、压缩图、缩略图）
-- **权限控制**：基于 `@AuthCheck` 注解 + AOP 拦截器区分普通用户与管理员；图片操作按空间隔离——公共图库图片仅本人或管理员可操作，私有空间图片仅空间创建人可操作
+- **权限控制**：基于 `@AuthCheck` 注解 + AOP 拦截器区分普通用户与管理员；图片操作按空间隔离——公共图库图片仅本人或管理员可操作，私有空间图片仅空间创建人可操作，团队空间按成员角色（viewer / editor / admin），全局管理员对所有空间拥有全部权限（含成员管理）
 - **接口文档**：Knife4j + springdoc-openapi 自动生成在线接口文档
 
 ## 技术栈
@@ -133,8 +133,9 @@ kimo-pic
 另有：
 
 - `docs/sa-token-guide.md`              # Sa-Token 鉴权体系完全指南（权限链路、权限矩阵、FAQ，附 Mermaid 流程图）
-- `httpTest/`                           # IDEA HTTP Client 接口测试（_setup.http 环境准备 + picture / space_user 场景）
+- `httpTest/`                           # IDEA HTTP Client 接口测试（_setup.http 环境准备 + picture / space_user / ws 场景）
 - `PROJECT_STATE.md`                    # 项目状态速览（供新会话快速恢复上下文）
+- `LICENSE`                             # MIT 开源协议
 ```
 
 ## 配置说明
@@ -147,7 +148,7 @@ kimo-pic
 | `spring.data.redis.host` / `port` | Redis 地址与端口，默认 `localhost:6379` |
 | `spring.data.redis.database` | Redis 库编号，默认 `0` |
 | `spring.data.redis.connect-timeout` | Redis 连接超时（毫秒），默认 `5000` |
-| `spring.session.timeout` | Session 超时时间，默认 `120m` |
+| `spring.session.timeout` | Session 超时时间，默认 `2592000s`（30 天，与 sa-token.timeout 保持一致） |
 | `spring.session.redis.namespace` | Session 在 Redis 中的 key 命名空间，默认 `spring:session` |
 | `cos.client.host` | COS 访问域名 |
 | `cos.client.secret-id` / `cos.client.secret-key` | COS 密钥（建议用环境变量注入，勿提交公开仓库） |
@@ -170,3 +171,7 @@ mvn package
 ```
 
 构建产物为可执行 JAR，位于 `target/` 目录。
+
+## License
+
+本项目基于 [MIT License](LICENSE) 开源。

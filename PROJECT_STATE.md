@@ -45,7 +45,7 @@
 
 ## 鉴权体系（两套并存）
 
-- **Spring Session**（`JSESSIONID`，Redis `spring:session:*`，超时 120 分钟）：负责"是否登录/是否管理员"，`UserService.getLoginUser` + `@AuthCheck` AOP。
+- **Spring Session**（`JSESSIONID`，Redis `spring:session:*`，超时 30 天与 Sa-Token 一致）：负责"是否登录/是否管理员"，`UserService.getLoginUser` + `@AuthCheck` AOP。
 - **Sa-Token space 体系**（`satoken` Cookie/Header，Redis `satoken:space:*`，超时 30 天）：负责"在目标空间/图片上的权限码"，`StpKit.SPACE` + `@SaSpaceCheckPermission` 注解。
 - **核心链路**：`SaInterceptor.preHandle` → `StpInterfaceImpl.getPermissionList(loginId, "space")` 根据请求中的 `id/spaceId/pictureId/spaceUserId` 反查资源归属 → 按登录用户在 `space_user` 的角色（viewer/editor/admin）从 `biz/spaceUserAuthConfig.json` 取权限码集合 → 命中 `NotPermissionException` 返回 40101。
 - 关键配置类：`SaTokenConfigure`（注册 SaInterceptor、注解合并 `AnnotatedElementUtils.getMergedAnnotation`、`User` 加入 Sa-JSON 反序列化白名单）；`SaSpaceCheckPermission` 为组合注解（`@SaCheckPermission(type="space")` + `@AliasFor`）。
@@ -80,8 +80,8 @@
 
 ## 已知问题与注意事项
 
-1. **管理员在私有空间权限缺陷**：`StpInterfaceImpl` 的 `spaceUserId` 分支直接按登录用户的 `space_user` 角色返回权限，未兜底全局管理员——管理员操作私有空间成员相关接口可能 40101（代码注释已标注，待处理）。
-2. **会话过期不一致**：Sa-Token 30 天 vs Spring Session 120 分钟，过期后权限接口会先于登录态失效。
+1. ~~**管理员在私有空间权限缺陷**~~（已修复）：`StpInterfaceImpl` 的 `spaceUserId` 分支已兜底——登录用户非目标空间成员时按空间类型统一判权（私有空间创建人/全局管理员拥有全部权限）。
+2. ~~**会话过期不一致**~~（已修复）：`spring.session.timeout` 已从 120 分钟调整为 2592000s（30 天），与 `sa-token.timeout` 一致，权限接口与登录态同时过期。
 3. **安全设计留白**：请求上下文全字段为空默认放行（公共图库设计）；body 携带 `spaceUser` 对象时直接信任客户端角色，未校验。
 4. **性能**：`StpInterfaceImpl` 每次鉴权都查库（无缓存），高并发需评估；`getRoleList` 为写死的模拟实现。
 5. **已放弃分片**：ShardingSphere 分片方案已回退，`enable-sql-runner: true` 仍保留（后续大表方案需重新评估）。

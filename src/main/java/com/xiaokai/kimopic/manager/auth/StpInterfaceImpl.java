@@ -96,9 +96,11 @@ public class StpInterfaceImpl implements StpInterface {
                     .eq(SpaceUser::getUserId, userId)
                     .one();
             if (loginSpaceUser == null) {
-                return new ArrayList<>();
+                // 兜底：登录用户不是该空间成员（如全局管理员、私有空间创建人），按空间类型统一判权
+                Space space = spaceService.getById(spaceUser.getSpaceId());
+                ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+                return spaceUserAuthManager.getPermissionList(space, loginUser);
             }
-            // 这里会导致管理员在私有空间没有权限，可以再查一次库处理
             return spaceUserAuthManager.getPermissionsByRole(loginSpaceUser.getSpaceRole());
         }
 
@@ -149,6 +151,10 @@ public class StpInterfaceImpl implements StpInterface {
                     .one();
 
             if (spaceUser == null) {
+                // 兜底：全局管理员不受团队空间成员限制，拥有全部权限
+                if (userService.isAdmin(loginUser)) {
+                    return ADMIN_PERMISSIONS;
+                }
                 return new ArrayList<>();
             }
             return spaceUserAuthManager.getPermissionsByRole(spaceUser.getSpaceRole());
@@ -163,8 +169,6 @@ public class StpInterfaceImpl implements StpInterface {
     public List<String> getRoleList(Object loginId, String loginType) {
         // 本 list 仅做模拟，实际项目中要根据具体业务逻辑来查询角色
         List<String> list = new ArrayList<String>();
-        list.add("admin");
-        list.add("super-admin");
         return list;
     }
 

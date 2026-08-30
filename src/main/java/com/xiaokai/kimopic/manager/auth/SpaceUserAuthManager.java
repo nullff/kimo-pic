@@ -81,12 +81,15 @@ public class SpaceUserAuthManager {
                     return new ArrayList<>();
                 }
             case TEAM:
-                // 团队空间，查询 SpaceUser 并获取角色和权限
+                // 团队空间，查询 SpaceUser 并获取角色和权限（全局管理员不受成员限制）
                 SpaceUser spaceUser = spaceUserService.lambdaQuery()
                         .eq(SpaceUser::getSpaceId, space.getId())
                         .eq(SpaceUser::getUserId, loginUser.getId())
                         .one();
                 if (spaceUser == null) {
+                    if (userService.isAdmin(loginUser)) {
+                        return ADMIN_PERMISSIONS;
+                    }
                     return new ArrayList<>();
                 } else {
                     return getPermissionsByRole(spaceUser.getSpaceRole());

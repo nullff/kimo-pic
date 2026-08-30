@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.xiaokai.kimopic.exception.BusinessException;
 import com.xiaokai.kimopic.exception.ErrorCode;
 import com.xiaokai.kimopic.manager.auth.StpKit;
+import com.xiaokai.kimopic.manager.websocket.handler.PictureEditHandler;
 import com.xiaokai.kimopic.model.dto.user.UserQueryRequest;
 import com.xiaokai.kimopic.model.entity.User;
 import com.xiaokai.kimopic.model.enums.UserRoleEnum;
@@ -15,9 +16,11 @@ import com.xiaokai.kimopic.model.vo.user.LoginUserVO;
 import com.xiaokai.kimopic.model.vo.user.UserVO;
 import com.xiaokai.kimopic.service.UserService;
 import com.xiaokai.kimopic.mapper.UserMapper;
+import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.util.DigestUtils;
 
@@ -36,6 +39,13 @@ import static com.xiaokai.kimopic.constant.UserConstant.USER_LOGIN_STATE;
 @Slf4j
 public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     implements UserService{
+
+    /**
+     * 图片协同编辑 WebSocket 处理器（@Lazy 打破与 PictureEditHandler 注入 UserService 的循环依赖）
+     */
+    @Resource
+    @Lazy
+    private PictureEditHandler pictureEditHandler;
 
     /**
      * 用户注册
@@ -194,6 +204,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         request.getSession().removeAttribute(USER_LOGIN_STATE);
         // 同步注销 Sa-Token 登录态，清理 Redis 中的会话，避免下次登录反序列化旧会话
         StpKit.SPACE.logout();
+        // 关闭该用户的所有 WebSocket 连接，防止退出登录后仍可继续协同编辑
+        User user = (User) userObj;
+        pictureEditHandler.closeSessionsByUserId(user.getId());
         return true;
     }
 

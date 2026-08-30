@@ -42,3 +42,6 @@ Thumbs.db
 
 ### Maven ###
 maven-status/
+
+### Temporary ###
+*.tmp

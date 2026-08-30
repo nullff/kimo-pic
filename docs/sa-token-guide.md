@@ -892,8 +892,9 @@ Servlet Filter（HttpRequestWrapperFilter）  →  Sa-Token 上下文 Filter（o
 
 ### 12.3 权限校验通过了，为什么 Controller 里 `getLoginUser` 还抛未登录？
 
-Controller 里的 `userService.getLoginUser(request)` 同样走 Spring Session。两个登录态生命周期不同：
-Spring Session 120 分钟，Sa-Token 30 天，前者过期后就会出现“注解通过但业务取不到用户”。
+Controller 里的 `userService.getLoginUser(request)` 同样走 Spring Session。两套登录态生命周期已统一：
+Spring Session 与 Sa-Token 均为 30 天（`spring.session.timeout: 2592000s` 对齐 `sa-token.timeout`），正常情况下两者同时过期，不会再出现“注解通过但业务取不到用户”。
+若仍出现该现象，请检查前端是否只携带了 `satoken` 而丢失 `JSESSIONID`（见 12.2）。
 
 ### 12.4 为什么每次鉴权都要查数据库？
 
@@ -902,9 +903,10 @@ Spring Session 120 分钟，Sa-Token 30 天，前者过期后就会出现“注�
 
 ### 12.5 `spaceUserId` 分支为什么说“管理员在私有空间没有权限”？
 
-该分支先查“目标成员在哪个空间”，再查“登录用户在该空间的 space_user 记录”。私有空间不会维护 space_user 记录，
-所以如果目标成员记录指向私有空间，登录用户（即使是该私有空间主人）也查不到自己的成员角色，返回空集合。
-当前业务上私有空间不写 space_user，因此该分支实际只服务于团队空间成员管理。
+（已修复）旧逻辑：该分支先查“目标成员在哪个空间”，再查“登录用户在该空间的 space_user 记录”，查不到就返回空权限。
+私有空间不维护创建人的 space_user 记录，因此管理员/空间主人操作私有空间成员相关接口会 40101。
+现逻辑：`loginSpaceUser == null`（非目标空间成员）时改走 `SpaceUserAuthManager.getPermissionList(space, loginUser)` 按空间类型统一判权——
+私有空间的创建人或全局管理员返回全部权限，团队空间仍按成员角色（非成员返回空权限）。
 
 ### 12.6 请求体里塞一个 `spaceUser` 对象会被信任吗？
 
@@ -926,7 +928,7 @@ Spring Session 120 分钟，Sa-Token 30 天，前者过期后就会出现“注�
 1. **Content-Type 带 charset 时上下文可能解析不到**：`HttpRequestWrapperFilter` 和 `getAuthContextByRequest` 都用精确 `equals("application/json")`，带 `; charset=UTF-8` 的请求不会被包装/解析，可能退化为“默认放行”。
 2. **部分 Service 方法仍保留旧的“空间创建人”校验**：`PictureServiceImpl.editPictureByBatch`、`searchPictureByColor`、`listPictureVOByPage(spaceId 非空)` 对非管理员仍要求 `space.userId == loginUser.id`，与团队空间角色模型（editor/viewer 可访问）不一致，团队成员的批量编辑/列表/颜色搜索可能被 40101 拦截。
 3. **另一部分 Service 的归属校验被注释**：`uploadPicture` / `deletePicture` / `editPicture` / `createPictureOutPaintingTask` 里 `checkPictureAuth` 已被注释，安全完全依赖注解层，一旦上下文解析异常（如上面 charset 问题）可能导致越权。
-4. **Session 过期时间不一致**：Spring Session 120 分钟 vs Sa-Token 30 天。
+4. **Session 过期时间不一致（已修复）**：`spring.session.timeout` 已从 120 分钟调整为 2592000s（30 天），与 `sa-token.timeout` 对齐。
 5. **无权限缓存**：每次请求都查库。
 
 ---

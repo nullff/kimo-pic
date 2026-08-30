@@ -6,6 +6,7 @@ import cn.hutool.json.JSONUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import com.xiaokai.kimopic.manager.auth.StpKit;
 import com.xiaokai.kimopic.manager.websocket.disruptor.PictureEditEventProducer;
 import com.xiaokai.kimopic.manager.websocket.model.PictureEditActionEnum;
 import com.xiaokai.kimopic.manager.websocket.model.PictureEditMessageTypeEnum;
@@ -37,6 +38,14 @@ public class PictureEditHandler extends TextWebSocketHandler {
 
     // 保存所有连接的会话，key: pictureId, value: 用户会话集合
     private final Map<Long, Set<WebSocketSession>> pictureSessions = new ConcurrentHashMap<>();
+
+    // 保存所有用户的会话，key: userId, value: 用户会话集合（用于退出登录时主动断开）
+    private final Map<Long, Set<WebSocketSession>> userSessions = new ConcurrentHashMap<>();
+
+    /**
+     * 登录态失效时的 WebSocket 关闭状态码（4001 为自定义业务关闭码）
+     */
+    private static final CloseStatus LOGIN_EXPIRED_CLOSE_STATUS = new CloseStatus(4001, "登录状态已失效");
 
     /**
      * 编辑操作记录 Redis key 前缀（完整 key = 前缀 + pictureId）
@@ -114,6 +123,8 @@ public class PictureEditHandler extends TextWebSocketHandler {
         Long pictureId = (Long) session.getAttributes().get("pictureId");
         pictureSessions.putIfAbsent(pictureId, ConcurrentHashMap.newKeySet());
         pictureSessions.get(pictureId).add(session);
+        // 记录用户维度的会话，便于退出登录时主动断开
+        userSessions.computeIfAbsent(user.getId(), k -> ConcurrentHashMap.newKeySet()).add(session);
 
         // 回放该图片的历史编辑操作，让新加入的用户看到最新的编辑状态
         replayEditActions(session, pictureId);
@@ -226,6 +237,11 @@ public class PictureEditHandler extends TextWebSocketHandler {
         Map<String, Object> attributes = session.getAttributes();
         User user = (User) attributes.get("user");
         Long pictureId = (Long) attributes.get("pictureId");
+        // 校验用户登录态，退出登录/会话失效后禁止继续编辑，并主动断开连接
+        if (!checkUserLogin(user)) {
+            closeSessionForLoginExpired(session);
+            return;
+        }
         // 生产消息
         pictureEditEventProducer.publishEvent(pictureEditRequestMessage, session, user, pictureId);
     }
@@ -254,6 +270,14 @@ public class PictureEditHandler extends TextWebSocketHandler {
                 pictureSessions.remove(pictureId);
             }
         }
+        // 移除用户维度的会话
+        Set<WebSocketSession> userSessionSet = userSessions.get(user.getId());
+        if (userSessionSet != null) {
+            userSessionSet.remove(session);
+            if (userSessionSet.isEmpty()) {
+                userSessions.remove(user.getId());
+            }
+        }
 
         // 响应
         PictureEditResponseMessage pictureEditResponseMessage = new PictureEditResponseMessage();
@@ -262,6 +286,57 @@ public class PictureEditHandler extends TextWebSocketHandler {
         pictureEditResponseMessage.setMessage(message);
         pictureEditResponseMessage.setUser(userService.getUserVO(user));
         broadcastToPicture(pictureId, pictureEditResponseMessage);
+    }
+
+    /**
+     * 关闭指定用户的所有 WebSocket 连接（用户退出登录时调用，防止退出后仍可继续协同编辑）
+     *
+     * @param userId 用户 ID
+     */
+    public void closeSessionsByUserId(Long userId) {
+        Set<WebSocketSession> sessionSet = userSessions.get(userId);
+        if (CollUtil.isEmpty(sessionSet)) {
+            return;
+        }
+        log.info("退出登录，关闭用户 {} 的 WebSocket 连接，共 {} 个", userId, sessionSet.size());
+        for (WebSocketSession session : sessionSet) {
+            closeSessionForLoginExpired(session);
+        }
+        // 关闭是异步的，afterConnectionClosed 会做兜底清理，这里直接移除映射
+        userSessions.remove(userId);
+    }
+
+    /**
+     * 关闭单个 WebSocket 会话（登录态失效场景）
+     *
+     * @param session 会话
+     */
+    private void closeSessionForLoginExpired(WebSocketSession session) {
+        if (session != null && session.isOpen()) {
+            try {
+                session.close(LOGIN_EXPIRED_CLOSE_STATUS);
+            } catch (Exception e) {
+                log.warn("关闭 WebSocket 会话失败，sessionId: {}", session.getId(), e);
+            }
+        }
+    }
+
+    /**
+     * 校验用户登录态是否有效（基于 Sa-Token 会话，退出登录后返回 false）
+     *
+     * @param user 用户
+     * @return 登录态有效返回 true
+     */
+    private boolean checkUserLogin(User user) {
+        if (user == null) {
+            return false;
+        }
+        try {
+            return StpKit.SPACE.isLogin(user.getId());
+        } catch (Exception e) {
+            log.warn("校验用户登录态失败，userId: {}", user.getId(), e);
+            return false;
+        }
     }
 
     /**

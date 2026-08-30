@@ -16,7 +16,7 @@ spring:
       database: 0
       connect-timeout: 5000
   session:
-    timeout: 120m            # Session 超时时间，默认 30 分钟
+    timeout: 2592000s       # Session 超时时间（30 天），与下方 sa-token.timeout 保持一致，避免权限接口与登录态过期不一致
     redis:
       namespace: spring:session    # 默认 spring:session，可自定义
       flush-mode: on_save          # on_save 或 immediate（默认 on_save）
